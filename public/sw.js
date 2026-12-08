@@ -1,4 +1,4 @@
-const CACHE_NAME = 'infinity-draw-v1';
+const CACHE_NAME = 'whitevoid-v1';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

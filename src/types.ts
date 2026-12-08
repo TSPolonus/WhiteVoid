@@ -50,6 +50,7 @@ export interface ShapeElement {
   fillColor?: string;
   strokeWidth: number;
   points?: Point[];
+  sides?: number;
   rotation?: number;
   timestamp: number;
   userId?: string;
@@ -104,7 +105,7 @@ export interface RemoteCursor {
 export interface ToolSettings {
   pen: { color: string; size: number };
   highlighter: { color: string; size: number };
-  shape: { color: string; size: number };
+  shape: { color: string; size: number; polygonSides: number };
   laser: { color: string; size: number; duration: number };
   eraser: { mode: EraserMode; size: number };
 }

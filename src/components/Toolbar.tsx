@@ -70,6 +70,7 @@ interface ToolbarProps {
   onBringToFront: () => void;
   onSendToBack: () => void;
   onUpdateCircleRadius?: (radius: number) => void;
+  isInLobby: boolean;
   isHost?: boolean;
   onHostForceRefresh?: () => void;
   onRecenterBoard?: () => void;
@@ -109,11 +110,46 @@ const LASER_DURATIONS = [
   { label: '3.5s', value: 3500 },
 ];
 
+const PolygonIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <polygon points="12 2 22 9.2 18.2 21 5.8 21 2 9.2" />
+  </svg>
+);
+
+const getPolygonName = (sides: number): string => {
+  switch (sides) {
+    case 3:
+      return 'Trójkąt';
+    case 4:
+      return 'Kwadrat';
+    case 5:
+      return 'Pięciokąt';
+    case 6:
+      return 'Sześciokąt';
+    case 7:
+      return 'Siedmiokąt';
+    case 8:
+      return 'Ośmiokąt';
+    default:
+      return `${sides}-kąt`;
+  }
+};
+
 const SHAPES_LIST: { type: ShapeType; label: string; icon: React.ReactNode }[] = [
   { type: 'rectangle', label: 'Prostokąt', icon: <Square size={17} /> },
   { type: 'circle', label: 'Koło / Elipsa', icon: <Circle size={17} /> },
   { type: 'triangle', label: 'Trójkąt', icon: <Triangle size={17} /> },
   { type: 'diamond', label: 'Romb', icon: <Diamond size={17} /> },
+  { type: 'polygon', label: 'Wielokąt foremny (N boków)', icon: <PolygonIcon size={17} /> },
   { type: 'star', label: 'Gwiazda', icon: <Star size={17} /> },
   { type: 'hexagon', label: 'Sześciokąt', icon: <Hexagon size={17} /> },
   { type: 'heart', label: 'Serce', icon: <Heart size={17} /> },
@@ -156,6 +192,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onBringToFront,
   onSendToBack,
   onUpdateCircleRadius,
+  isInLobby,
   isHost,
   onHostForceRefresh,
   onRecenterBoard,
@@ -229,40 +266,57 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             ∞
           </div>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontWeight: 700, fontSize: 13, color: '#f8fafc' }}>
-                Lobby:
-              </span>
-              <span
-                style={{
-                  fontWeight: 800,
-                  fontSize: 13,
-                  color: '#38bdf8',
-                  letterSpacing: 1.5,
-                  background: 'rgba(56, 189, 248, 0.15)',
-                  padding: '1px 6px',
-                  borderRadius: 6,
-                }}
-              >
-                {boardSettings.roomCode}
-              </span>
-            </div>
-            <div
-              style={{
-                fontSize: 10,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                color: boardSettings.isPasswordProtected ? '#fbbf24' : '#4ade80',
-              }}
-            >
-              {boardSettings.isPasswordProtected ? <Lock size={10} /> : <Globe size={10} />}
-              <span>{boardSettings.isPasswordProtected ? 'Hasło' : 'Publiczne'}</span>
-              <span style={{ color: '#64748b' }}>•</span>
-              <span style={{ color: '#94a3b8' }}>
-                {connectedCount > 1 ? `${connectedCount} os. online` : 'Solo'}
-              </span>
-            </div>
+            {isInLobby ? (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontWeight: 700, fontSize: 13, color: '#f8fafc' }}>
+                    WhiteVoid
+                  </span>
+                  <span style={{ color: '#475569', fontSize: 12 }}>•</span>
+                  <span style={{ fontWeight: 600, fontSize: 12, color: '#cbd5e1' }}>
+                    Lobby:
+                  </span>
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      fontSize: 13,
+                      color: '#38bdf8',
+                      letterSpacing: 1.5,
+                      background: 'rgba(56, 189, 248, 0.15)',
+                      padding: '1px 6px',
+                      borderRadius: 6,
+                    }}
+                  >
+                    {boardSettings.roomCode}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    color: boardSettings.isPasswordProtected ? '#fbbf24' : '#4ade80',
+                  }}
+                >
+                  {boardSettings.isPasswordProtected ? <Lock size={10} /> : <Globe size={10} />}
+                  <span>{boardSettings.isPasswordProtected ? 'Hasło' : 'Publiczne'}</span>
+                  <span style={{ color: '#64748b' }}>•</span>
+                  <span style={{ color: '#94a3b8' }}>
+                    {connectedCount > 1 ? `${connectedCount} os. online` : 'Tylko Ty'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontWeight: 700, fontSize: 14, color: '#f8fafc', lineHeight: 1.15 }}>
+                  WhiteVoid
+                </div>
+                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 1 }}>
+                  Tryb Solo
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -321,8 +375,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <span className="hidden-mobile">Środek</span>
           </button>
 
-          {/* Opcja dla Hosta: Wymuszenie pełnego odświeżenia całej tablicy dla wszystkich */}
-          {isHost && onHostForceRefresh && (
+          {/* Opcja dla Hosta w lobby: Wymuszenie pełnego odświeżenia całej tablicy dla wszystkich */}
+          {isInLobby && isHost && onHostForceRefresh && (
             <button
               className="glass-btn"
               onClick={onHostForceRefresh}
@@ -345,7 +399,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             className="glass-btn"
             onClick={onOpenShareModal}
-            title="Lobby i kod pokoju"
+            title={isInLobby ? 'Lobby i kod pokoju' : 'Utwórz lub dołącz do lobby'}
             style={{
               padding: '6px 11px',
               gap: 5,
@@ -356,7 +410,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             }}
           >
             <Share2 size={15} />
-            <span className="hidden-mobile">Lobby / Kod</span>
+            <span className="hidden-mobile">{isInLobby ? 'Lobby / Kod' : 'Lobby'}</span>
           </button>
 
           <button
@@ -825,6 +879,75 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ))}
             </div>
 
+            {currentShape === 'polygon' && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  borderTop: '1px solid rgba(255,255,255,0.1)',
+                  paddingTop: 8,
+                }}
+              >
+                <span style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600 }}>
+                  Boki wielokąta:
+                </span>
+                <button
+                  className="glass-btn"
+                  onClick={() =>
+                    onUpdateToolSetting('shape', {
+                      polygonSides: Math.max(3, (toolSettings.shape.polygonSides || 5) - 1),
+                    })
+                  }
+                  title="Zmniejsz liczbę boków"
+                  style={{ width: 24, height: 24, fontSize: 13, fontWeight: 700 }}
+                >
+                  -
+                </button>
+                <input
+                  type="number"
+                  min={3}
+                  max={24}
+                  value={toolSettings.shape.polygonSides || 5}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(val)) {
+                      onUpdateToolSetting('shape', {
+                        polygonSides: Math.max(3, Math.min(24, val)),
+                      });
+                    }
+                  }}
+                  style={{
+                    width: 44,
+                    height: 24,
+                    background: 'rgba(0, 0, 0, 0.45)',
+                    border: '1px solid #38bdf8',
+                    borderRadius: 6,
+                    color: '#ffffff',
+                    textAlign: 'center',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  className="glass-btn"
+                  onClick={() =>
+                    onUpdateToolSetting('shape', {
+                      polygonSides: Math.min(24, (toolSettings.shape.polygonSides || 5) + 1),
+                    })
+                  }
+                  title="Zwiększ liczbę boków"
+                  style={{ width: 24, height: 24, fontSize: 13, fontWeight: 700 }}
+                >
+                  +
+                </button>
+                <span style={{ fontSize: 11, color: '#cbd5e1', marginLeft: 4 }}>
+                  ({getPolygonName(toolSettings.shape.polygonSides || 5)})
+                </span>
+              </div>
+            )}
+
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 8 }}>
               <span style={{ fontSize: 11, color: '#94a3b8' }}>Kolor:</span>
               <div style={{ display: 'flex', gap: 5 }}>
@@ -977,6 +1100,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             {currentShape === 'circle' && <Circle size={18} />}
             {currentShape === 'triangle' && <Triangle size={18} />}
             {currentShape === 'diamond' && <Diamond size={18} />}
+            {currentShape === 'polygon' && <PolygonIcon size={18} />}
             {currentShape === 'star' && <Star size={18} />}
             {currentShape === 'hexagon' && <Hexagon size={18} />}
             {currentShape === 'heart' && <Heart size={18} />}

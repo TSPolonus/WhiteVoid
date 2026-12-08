@@ -42,7 +42,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const [customBroker, setCustomBroker] = useState<string>(() =>
-    typeof window !== 'undefined' ? localStorage.getItem('infinity_custom_broker') || '' : ''
+    typeof window !== 'undefined'
+      ? localStorage.getItem('whitevoid_custom_broker') || localStorage.getItem('infinity_custom_broker') || ''
+      : ''
   );
 
   if (!isOpen) return null;
@@ -352,8 +354,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 const val = e.target.value;
                 setCustomBroker(val);
                 if (val.trim()) {
-                  localStorage.setItem('infinity_custom_broker', val.trim());
+                  localStorage.setItem('whitevoid_custom_broker', val.trim());
                 } else {
+                  localStorage.removeItem('whitevoid_custom_broker');
                   localStorage.removeItem('infinity_custom_broker');
                 }
               }}
@@ -383,10 +386,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
-            Wersja: v2.5.8
+            Wersja: v2.5.9
           </span>
           <span style={{ fontSize: 11, color: '#475569' }}>
-            InfinityDraw
+            WhiteVoid
           </span>
         </div>
       </div>

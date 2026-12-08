@@ -1,8 +1,8 @@
-# 🎨 InfinityDraw — Nieskończona Tablica do Rysowania
+# 🎨 WhiteVoid — Nieskończona Tablica do Rysowania
 
 Nowoczesna aplikacja do rysowania z **nieskończoną przestrzenią roboczą (infinite canvas)**, działająca w przeglądarce oraz jako aplikacja na **Androidzie, iOS i HyperOS (Xiaomi)**.
 
-![InfinityDraw Preview](./public/icon.svg)
+![WhiteVoid Preview](./public/icon.svg)
 
 ---
 
@@ -63,7 +63,7 @@ Nowoczesna aplikacja do rysowania z **nieskończoną przestrzenią roboczą (inf
 2. W GitHub Desktop kliknij: **File** → **Add local repository...**
 3. Wybierz folder: `c:\Users\adiku\Desktop\Aplikacja do rysowania`.
 4. Jeśli pojawi się komunikat *"This directory does not appear to be a Git repository"*, kliknij **"create a repository"**.
-5. Wpisz nazwę repozytorium (np. `infinity-draw`) i kliknij **Create Repository**.
+5. Wpisz nazwę repozytorium (np. `whitevoid`) i kliknij **Create Repository**.
 6. Kliknij niebieski przycisk u góry: **Publish repository** (możesz odznaczyć *"Keep this code private"*, jeśli chcesz publiczne repozytorium).
 7. Gotowe! Projekt jest na Twoim GitHubie.
 
@@ -71,7 +71,7 @@ Nowoczesna aplikacja do rysowania z **nieskończoną przestrzenią roboczą (inf
 
 ### Sposób 2: Przez przeglądarkę (bez instalowania programów)
 1. Wejdź na [GitHub.com](https://github.com/) i utwórz nowe repozytorium (przycisk **New**).
-2. Nadaj nazwę, np. `infinity-draw`, i kliknij **Create repository**.
+2. Nadaj nazwę, np. `whitevoid`, i kliknij **Create repository**.
 3. Na stronie nowego repozytorium kliknij link **"uploading an existing file"**.
 4. Zaznacz wszystkie pliki z folderu aplikacji (oprócz folderu `node_modules` i `dist`) i przeciągnij je do okna przeglądarki.
 5. Kliknij zielony przycisk **Commit changes**.
@@ -84,7 +84,7 @@ Nowoczesna aplikacja do rysowania z **nieskończoną przestrzenią roboczą (inf
    ```bash
    git init
    git add .
-   git commit -m "Pierwszy commit - InfinityDraw"
+   git commit -m "Pierwszy commit - WhiteVoid"
    git branch -M main
    git remote add origin https://github.com/TWOJA_NAZWA_UZYTKOWNIKA/NAZWA_REPOZYTORIUM.git
    git push -u origin main
@@ -98,7 +98,7 @@ W projekcie przygotowano już plik automatycznego wdrożenia (`.github/workflows
 1. Wejdź w swoje repozytorium na GitHubie.
 2. Przejdź do zakładki **Settings** → **Pages** (w menu po lewej stronie).
 3. W sekcji **Build and deployment** w polu **Source** zmień z *"Deploy from a branch"* na **GitHub Actions**.
-4. Przejdź do zakładki **Actions** u góry i upewnij się, że workflow *Deploy InfinityDraw to GitHub Pages* zakończył się sukcesem.
+4. Przejdź do zakładki **Actions** u góry i upewnij się, że workflow *Deploy WhiteVoid to GitHub Pages* zakończył się sukcesem.
 5. Twoja aplikacja będzie dostępna pod adresem:
    `https://TWOJA_NAZWA_UZYTKOWNIKA.github.io/NAZWA_REPOZYTORIUM/`
 6. Ten link możesz wysłać znajomym lub otworzyć na telefonie z Androidem, iOS i HyperOS!

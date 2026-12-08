@@ -34,6 +34,13 @@ import {
 } from './utils/canvasRenderer';
 import type { ResizeHandle } from './utils/canvasRenderer';
 import { detectShape } from './utils/shapeDetection';
+import {
+  createRegularPolygonPoints,
+  eraseStrokeWithSegment,
+  eraseShapeWithSegment,
+  eraseImageWithSegment,
+  splitErasedImageIntoComponents,
+} from './utils/eraserSplitter';
 import { BoardNetworkManager, generateRoomCode } from './utils/webrtc';
 import { Toolbar } from './components/Toolbar';
 import { ShareModal } from './components/ShareModal';
@@ -45,13 +52,16 @@ import { AboutModal } from './components/AboutModal';
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
+  // Lobby active state (true only if URL has #room=... or user joined/created a lobby)
+  const [isInLobby, setIsInLobby] = useState<boolean>(() => {
+    const hash = window.location.hash.replace('#room=', '').trim();
+    return hash.length >= 3;
+  });
+
   // Initialize room code
   const [boardSettings, setBoardSettings] = useState<BoardSettings>(() => {
-    const hash = window.location.hash.replace('#room=', '').toUpperCase();
+    const hash = window.location.hash.replace('#room=', '').toUpperCase().trim();
     const code = hash && hash.length >= 3 ? hash : generateRoomCode();
-    if (!hash) {
-      window.location.hash = `room=${code}`;
-    }
     return {
       id: code,
       roomCode: code,
@@ -68,7 +78,7 @@ export const App: React.FC = () => {
   const [toolSettings, setToolSettings] = useState<ToolSettings>({
     pen: { color: '#0f172a', size: 3 },
     highlighter: { color: '#facc15', size: 24 },
-    shape: { color: '#2563eb', size: 3 },
+    shape: { color: '#2563eb', size: 3, polygonSides: 5 },
     laser: { color: '#f43f5e', size: 8, duration: 2400 },
     eraser: { mode: 'brush', size: 28 },
   });
@@ -148,6 +158,7 @@ export const App: React.FC = () => {
     | { type: 'add'; elements: CanvasElement[] }
     | { type: 'delete'; elements: CanvasElement[] }
     | { type: 'modify'; before: CanvasElement[]; after: CanvasElement[] }
+    | { type: 'replace'; removed: CanvasElement[]; added: CanvasElement[] }
     | { type: 'clear'; previousElements: CanvasElement[] };
 
   const undoStackRef = useRef<HistoryAction[]>([]);
@@ -156,7 +167,15 @@ export const App: React.FC = () => {
   const resizedInitialElementsRef = useRef<CanvasElement[]>([]);
   const deletedInGestureRef = useRef<CanvasElement[]>([]);
 
+  // Refy dla płynnej gumki dzielącej obiekty na niezależne części
+  const lastEraserPointRef = useRef<Point | null>(null);
+  const eraserBeforeElementsRef = useRef<CanvasElement[] | null>(null);
+  const erasedImageIdsRef = useRef<Set<string>>(new Set());
+  const eraserImageBackupsRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const strokeEraseActionRef = useRef<{ type: 'delete'; elements: CanvasElement[] } | null>(null);
+
   // Interaktywna modyfikacja dopasowanego kształtu podczas trzymania rysowania (styl Starnote)
+  const snappedShapeRef = useRef<ShapeElement | null>(null);
   const isAdjustingSnappedShapeRef = useRef<boolean>(false);
   const activeSnappedVertexIndexRef = useRef<number | null>(null);
   const snappedInitialShapeRef = useRef<ShapeElement | null>(null);
@@ -203,29 +222,44 @@ export const App: React.FC = () => {
     setUndoRevision((r) => r + 1);
   }, []);
 
+  const updateSnappedShape = useCallback(
+    (nextOrUpdater: ShapeElement | null | ((prev: ShapeElement | null) => ShapeElement | null)) => {
+      const next =
+        typeof nextOrUpdater === 'function'
+          ? nextOrUpdater(snappedShapeRef.current)
+          : nextOrUpdater;
+      snappedShapeRef.current = next;
+      setSnappedShape(next);
+    },
+    []
+  );
+
   // Finalizacja i zatwierdzenie dopasowanego kształtu do tablicy (styl Starnote)
   const finalizeCurrentSnappedShape = useCallback(() => {
-    if (!snappedShape) return;
+    const active = snappedShapeRef.current;
+    if (!active) return;
     const myId = networkManagerRef.current?.getUserId() || 'me';
-    const shapeWithUser: ShapeElement = { ...snappedShape, userId: myId };
+    const shapeWithUser: ShapeElement = { ...active, userId: myId };
     registerMyCreatedElement(shapeWithUser);
     pushToHistory([...elementsRef.current.filter((e) => e.id !== shapeWithUser.id), shapeWithUser]);
     networkManagerRef.current?.broadcast({ type: 'element_add', element: shapeWithUser });
-    setSnappedShape(null);
+    updateSnappedShape(null);
     setCurrentStroke([]);
     isAdjustingSnappedShapeRef.current = false;
     activeSnappedVertexIndexRef.current = null;
     snappedInitialShapeRef.current = null;
     snapStartPointerRef.current = null;
-  }, [snappedShape, registerMyCreatedElement, pushToHistory]);
+  }, [registerMyCreatedElement, pushToHistory, updateSnappedShape]);
 
   // Wszechstronne Collaborative Undo: cofa rysowanie, przesuwanie, zmianę rozmiaru, usuwanie, obrót itp.
   const handleUndo = useCallback(() => {
-    if (snappedShape) {
-      setSnappedShape(null);
+    if (snappedShapeRef.current) {
+      updateSnappedShape(null);
       setCurrentStroke([]);
       isAdjustingSnappedShapeRef.current = false;
       activeSnappedVertexIndexRef.current = null;
+      snappedInitialShapeRef.current = null;
+      snapStartPointerRef.current = null;
       showToastRef.current('↩️ Anulowano tworzenie kształtu');
       return;
     }
@@ -282,6 +316,30 @@ export const App: React.FC = () => {
         showToastRef.current('↩️ Cofnięto modyfikację');
         break;
       }
+      case 'replace': {
+        const addedIds = new Set(action.added.map((e) => e.id));
+        const removedIds = new Set(action.removed.map((e) => e.id));
+        const updated = [
+          ...elementsRef.current.filter((e) => !addedIds.has(e.id) && !removedIds.has(e.id)),
+          ...action.removed,
+        ];
+        elementsRef.current = updated;
+        setElements(updated);
+        for (const el of action.removed) {
+          if (el.type === 'image') {
+            const backup = eraserImageBackupsRef.current.get(el.id);
+            if (backup) {
+              imageCacheRef.current.set(el.id, backup);
+            }
+          }
+          networkManagerRef.current?.broadcast({ type: 'element_add', element: el });
+        }
+        for (const el of action.added) {
+          networkManagerRef.current?.broadcast({ type: 'element_delete', id: el.id });
+        }
+        showToastRef.current('↩️ Przywrócono zmazane elementy');
+        break;
+      }
       case 'clear': {
         elementsRef.current = action.previousElements;
         setElements(action.previousElements);
@@ -296,7 +354,7 @@ export const App: React.FC = () => {
     }
 
     setUndoRevision((r) => r + 1);
-  }, []);
+  }, [updateSnappedShape]);
 
   // Wszechstronne Collaborative Redo
   const handleRedo = useCallback(() => {
@@ -338,6 +396,24 @@ export const App: React.FC = () => {
           networkManagerRef.current?.broadcast({ type: 'element_update', element: el });
         }
         showToastRef.current('↪️ Ponowiono modyfikację');
+        break;
+      }
+      case 'replace': {
+        const removedIds = new Set(action.removed.map((e) => e.id));
+        const addedIds = new Set(action.added.map((e) => e.id));
+        const updated = [
+          ...elementsRef.current.filter((e) => !removedIds.has(e.id) && !addedIds.has(e.id)),
+          ...action.added,
+        ];
+        elementsRef.current = updated;
+        setElements(updated);
+        for (const el of action.removed) {
+          networkManagerRef.current?.broadcast({ type: 'element_delete', id: el.id });
+        }
+        for (const el of action.added) {
+          networkManagerRef.current?.broadcast({ type: 'element_add', element: el });
+        }
+        showToastRef.current('↪️ Ponowiono zmazanie');
         break;
       }
       case 'clear': {
@@ -421,7 +497,13 @@ export const App: React.FC = () => {
           const merged = [...syncElements, ...localRecent];
           elementsRef.current = merged;
           setElements(merged);
-          if (syncSettings) setBoardSettings(syncSettings);
+          if (syncSettings) {
+            setBoardSettings((prev) => ({
+              ...prev,
+              ...syncSettings,
+              palmRejection: prev.palmRejection,
+            }));
+          }
           setIsPasswordModalOpen(false);
 
           // Jeśli klient ma lokalnie świeży element (np. obraz), którego host nie miał, doślij go
@@ -439,8 +521,23 @@ export const App: React.FC = () => {
           clearPixelCache();
           elementsRef.current = syncElements;
           setElements(syncElements);
-          if (syncSettings) setBoardSettings(syncSettings);
+          if (syncSettings) {
+            setBoardSettings((prev) => ({
+              ...prev,
+              ...syncSettings,
+              palmRejection: prev.palmRejection,
+            }));
+          }
           showToastRef.current('🔄 Host zsynchronizował i odświeżył całą tablicę u wszystkich.');
+        },
+        onBoardSettingsUpdate: (partial) => {
+          setBoardSettings((prev) => ({
+            ...prev,
+            ...partial,
+            palmRejection: prev.palmRejection,
+            id: prev.id,
+            roomCode: prev.roomCode,
+          }));
         },
         onLaserStroke: (points) => {
           laserTrailsRef.current.push(...points);
@@ -497,22 +594,29 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    initNetworking(boardSettings.roomCode);
+    if (isInLobby) {
+      initNetworking(boardSettings.roomCode);
+    } else {
+      networkManagerRef.current?.disconnect();
+      setConnectionStatus('disconnected');
+      setConnectedCount(1);
+      setRemoteCursors(new Map());
+    }
     return () => {
       networkManagerRef.current?.disconnect();
     };
-  }, [boardSettings.roomCode]);
+  }, [isInLobby, boardSettings.roomCode]);
 
   // Keep connection alive when tablet switches between camera/gallery apps and browser
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (isInLobby && document.visibilityState === 'visible') {
         networkManagerRef.current?.ensureConnection(boardSettings.roomCode);
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [boardSettings.roomCode]);
+  }, [isInLobby, boardSettings.roomCode]);
 
   // Pełne wsparcie gestów iOS & iPadOS (zapobiega domyślnemu zoomowi całej strony w Safari)
   useEffect(() => {
@@ -530,11 +634,12 @@ export const App: React.FC = () => {
   // Join Room by Code (bezpieczne przejście bez podwójnego montowania)
   const handleJoinRoomByCode = (newCode: string) => {
     const clean = newCode.toUpperCase().trim();
-    if (clean === boardSettings.roomCode) {
+    window.location.hash = `room=${clean}`;
+    if (isInLobby && clean === boardSettings.roomCode) {
       initNetworking(clean);
     } else {
-      window.location.hash = `room=${clean}`;
       setBoardSettings((prev) => ({ ...prev, id: clean, roomCode: clean }));
+      setIsInLobby(true);
     }
     setIsShareModalOpen(false);
   };
@@ -542,12 +647,13 @@ export const App: React.FC = () => {
   // Leave Lobby / Switch to Solo
   const handleLeaveLobby = () => {
     networkManagerRef.current?.disconnect();
-    const soloCode = generateRoomCode();
-    window.location.hash = `room=${soloCode}`;
-    setBoardSettings((prev) => ({ ...prev, id: soloCode, roomCode: soloCode }));
+    setIsInLobby(false);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setRemoteCursors(new Map());
     setConnectedCount(1);
     setConnectionStatus('disconnected');
     setIsShareModalOpen(false);
+    showToastRef.current('🏠 Przełączono w tryb Solo');
   };
 
   // Create New Lobby
@@ -555,7 +661,7 @@ export const App: React.FC = () => {
     const newCode = generateRoomCode();
     window.location.hash = `room=${newCode}`;
     setBoardSettings((prev) => ({ ...prev, id: newCode, roomCode: newCode }));
-    initNetworking(newCode);
+    setIsInLobby(true);
   };
 
   // Keyboard shortcuts
@@ -571,19 +677,23 @@ export const App: React.FC = () => {
       } else if (e.code === 'Space' && !isSpacePressed.current) {
         isSpacePressed.current = true;
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (snappedShape) {
-          setSnappedShape(null);
+        if (snappedShapeRef.current) {
+          updateSnappedShape(null);
           setCurrentStroke([]);
+          isAdjustingSnappedShapeRef.current = false;
+          activeSnappedVertexIndexRef.current = null;
         } else if (selectedElementIds.length > 0 && !(e.target instanceof HTMLInputElement)) {
           handleDeleteSelected();
         }
       } else if (e.key === 'Escape') {
-        if (snappedShape) {
-          setSnappedShape(null);
+        if (snappedShapeRef.current) {
+          updateSnappedShape(null);
           setCurrentStroke([]);
+          isAdjustingSnappedShapeRef.current = false;
+          activeSnappedVertexIndexRef.current = null;
         }
       } else if (e.key === 'Enter') {
-        if (snappedShape) {
+        if (snappedShapeRef.current) {
           finalizeCurrentSnappedShape();
         }
       } else if (e.key === 'Home') {
@@ -637,6 +747,117 @@ export const App: React.FC = () => {
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
+
+  const buildShapeFromBounds = (
+    shapeType: ShapeType,
+    p0: Point,
+    pn: Point,
+    color: string,
+    strokeWidth: number,
+    polygonSides: number,
+    id: string,
+    timestamp: number,
+    userId?: string
+  ): ShapeElement => {
+    if (shapeType === 'polygon') {
+      const cx = (p0.x + pn.x) / 2;
+      const cy = (p0.y + pn.y) / 2;
+      const r = Math.max(4, Math.min(Math.abs(pn.x - p0.x), Math.abs(pn.y - p0.y)) / 2);
+      const pts = createRegularPolygonPoints(cx, cy, r, polygonSides);
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const pt of pts) {
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      return {
+        id,
+        type: 'shape',
+        shapeType,
+        x: minX,
+        y: minY,
+        width: Math.max(1, maxX - minX),
+        height: Math.max(1, maxY - minY),
+        points: pts,
+        sides: polygonSides,
+        color,
+        strokeWidth,
+        timestamp,
+        userId,
+      };
+    }
+    return {
+      id,
+      type: 'shape',
+      shapeType,
+      x: Math.min(p0.x, pn.x),
+      y: Math.min(p0.y, pn.y),
+      width: Math.abs(pn.x - p0.x),
+      height: Math.abs(pn.y - p0.y),
+      points: shapeType === 'line' || shapeType === 'arrow' || shapeType === 'double_arrow' ? [p0, pn] : undefined,
+      color,
+      strokeWidth,
+      timestamp,
+      userId,
+    };
+  };
+
+  const applyBrushEraserSegment = (prevPt: Point, currPt: Point) => {
+    const radius = toolSettings.eraser.size;
+    let vectorChanged = false;
+    const nextElements: CanvasElement[] = [];
+
+    for (const el of elementsRef.current) {
+      if (el.type === 'stroke') {
+        const { elements: splitStrokes, changed } = eraseStrokeWithSegment(el, prevPt, currPt, radius);
+        if (changed) {
+          vectorChanged = true;
+          nextElements.push(...splitStrokes);
+        } else {
+          nextElements.push(el);
+        }
+      } else if (el.type === 'shape') {
+        const { elements: splitShapes, changed } = eraseShapeWithSegment(el, prevPt, currPt, radius);
+        if (changed) {
+          vectorChanged = true;
+          nextElements.push(...splitShapes);
+        } else {
+          nextElements.push(el);
+        }
+      } else if (el.type === 'image') {
+        if (!eraserImageBackupsRef.current.has(el.id)) {
+          const cached = imageCacheRef.current.get(el.id);
+          if (cached instanceof HTMLCanvasElement) {
+            const clone = document.createElement('canvas');
+            clone.width = cached.width;
+            clone.height = cached.height;
+            clone.getContext('2d')?.drawImage(cached, 0, 0);
+            eraserImageBackupsRef.current.set(el.id, clone);
+          } else if (cached instanceof HTMLImageElement && cached.complete && cached.naturalWidth > 0) {
+            const clone = document.createElement('canvas');
+            clone.width = cached.naturalWidth;
+            clone.height = cached.naturalHeight;
+            clone.getContext('2d')?.drawImage(cached, 0, 0);
+            eraserImageBackupsRef.current.set(el.id, clone);
+          }
+        }
+        const touched = eraseImageWithSegment(el, prevPt, currPt, radius, imageCacheRef.current);
+        if (touched) {
+          erasedImageIdsRef.current.add(el.id);
+        }
+        nextElements.push(el);
+      }
+    }
+
+    if (vectorChanged) {
+      elementsRef.current = nextElements;
+      setElements(nextElements);
+    }
+  };
 
   // Stylus & Touch Coordinate Calculation
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -704,19 +925,16 @@ export const App: React.FC = () => {
         if (currentTool === 'shape') {
           const p0 = currentStroke[0];
           const pn = currentStroke[currentStroke.length - 1];
-          const tempShape: ShapeElement = {
-            id: 'temp_shape',
-            type: 'shape',
-            shapeType: currentShape,
-            x: Math.min(p0.x, pn.x),
-            y: Math.min(p0.y, pn.y),
-            width: Math.abs(pn.x - p0.x),
-            height: Math.abs(pn.y - p0.y),
-            color: toolSettings.shape.color,
-            strokeWidth: toolSettings.shape.size,
-            points: currentShape === 'line' || currentShape === 'arrow' || currentShape === 'double_arrow' ? [p0, pn] : undefined,
-            timestamp: now,
-          };
+          const tempShape = buildShapeFromBounds(
+            currentShape,
+            p0,
+            pn,
+            toolSettings.shape.color,
+            toolSettings.shape.size,
+            toolSettings.shape.polygonSides,
+            'temp_shape',
+            now
+          );
           drawShape(ctx, tempShape);
         } else if (currentTool === 'pen' || currentTool === 'highlighter') {
           const activeColor = currentTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
@@ -733,19 +951,7 @@ export const App: React.FC = () => {
           };
           drawStroke(ctx, tempStroke);
         } else if (currentTool === 'eraser' && toolSettings.eraser.mode === 'brush') {
-          // Płynny podgląd pędzla wycierającego w trakcie przeciągania
-          const tempEraserStroke: StrokeElement = {
-            id: 'temp_eraser',
-            type: 'stroke',
-            tool: 'eraser',
-            points: currentStroke,
-            color: boardSettings.backgroundColor,
-            size: toolSettings.eraser.size * 2,
-            opacity: 1,
-            timestamp: now,
-          };
-          drawStroke(ctx, tempEraserStroke, boardSettings.backgroundColor);
-
+          // Pokazuj wyraźny obrys aktywnej gumki (rzeczywiste wycieranie dzieje się bezpośrednio na obiektach)
           const lastP = currentStroke[currentStroke.length - 1];
           if (lastP) {
             ctx.save();
@@ -819,6 +1025,22 @@ export const App: React.FC = () => {
       if (detected) {
         const activeColor = currentTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
         const activeSize = currentTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
+        const lastPt = latestPoints[latestPoints.length - 1];
+        const ptr =
+          snapPointerWorldPos || (lastPt ? { x: lastPt.x, y: lastPt.y } : { x: detected.x, y: detected.y });
+
+        let initialPoints = detected.points;
+        if (detected.shapeType === 'circle') {
+          const cx = detected.x + detected.width / 2;
+          const cy = detected.y + detected.height / 2;
+          const r = Math.max(8, detected.width / 2);
+          const ang = Math.atan2(ptr.y - cy, ptr.x - cx);
+          initialPoints = [
+            { x: cx, y: cy },
+            { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) },
+          ];
+        }
+
         const shapeEl: ShapeElement = {
           id: 'shape_' + Math.random().toString(36).substring(2, 9),
           type: 'shape',
@@ -827,32 +1049,62 @@ export const App: React.FC = () => {
           y: detected.y,
           width: detected.width,
           height: detected.height,
-          points: detected.points,
+          points: initialPoints,
           color: activeColor,
           strokeWidth: activeSize,
           timestamp: Date.now(),
         };
-        setSnappedShape(shapeEl);
+        updateSnappedShape(shapeEl);
 
         isAdjustingSnappedShapeRef.current = true;
         snappedInitialShapeRef.current = {
           ...shapeEl,
           points: shapeEl.points ? shapeEl.points.map((p) => ({ ...p })) : undefined,
         };
-        const lastPt = latestPoints[latestPoints.length - 1];
-        const ptr =
-          snapPointerWorldPos || (lastPt ? { x: lastPt.x, y: lastPt.y } : { x: detected.x, y: detected.y });
         snapStartPointerRef.current = ptr;
 
-        // Ustal, który wierzchołek jest aktualnie trzymany przez rysik (styl Starnote)
+        // Ustal, który wierzchołek / uchwyt jest aktualnie trzymany przez rysik (styl Starnote)
         if (shapeEl.shapeType === 'line' || shapeEl.shapeType === 'arrow' || shapeEl.shapeType === 'double_arrow') {
-          // Początek (0) zakotwiczony w miejscu startu, koniec (1) modyfikowany przez trzymanie
           activeSnappedVertexIndexRef.current = 1;
         } else if (shapeEl.shapeType === 'circle') {
-          // Środek zakotwiczony, promień (1) modyfikowany przez odległość rysika od środka
           activeSnappedVertexIndexRef.current = 1;
+        } else if (shapeEl.shapeType === 'ellipse') {
+          const cx = shapeEl.x + shapeEl.width / 2;
+          const cy = shapeEl.y + shapeEl.height / 2;
+          const handles = [
+            { x: cx, y: shapeEl.y },
+            { x: shapeEl.x + shapeEl.width, y: cy },
+            { x: cx, y: shapeEl.y + shapeEl.height },
+            { x: shapeEl.x, y: cy },
+          ];
+          let closestIdx = 1;
+          let minDist = Infinity;
+          handles.forEach((h, idx) => {
+            const d = Math.hypot(ptr.x - h.x, ptr.y - h.y);
+            if (d < minDist) {
+              minDist = d;
+              closestIdx = idx;
+            }
+          });
+          activeSnappedVertexIndexRef.current = closestIdx;
+        } else if (shapeEl.shapeType === 'star' || shapeEl.shapeType === 'heart' || shapeEl.shapeType === 'speech_bubble') {
+          const corners = [
+            { x: shapeEl.x, y: shapeEl.y },
+            { x: shapeEl.x + shapeEl.width, y: shapeEl.y },
+            { x: shapeEl.x + shapeEl.width, y: shapeEl.y + shapeEl.height },
+            { x: shapeEl.x, y: shapeEl.y + shapeEl.height },
+          ];
+          let closestIdx = 2;
+          let minDist = Infinity;
+          corners.forEach((c, idx) => {
+            const d = Math.hypot(ptr.x - c.x, ptr.y - c.y);
+            if (d < minDist) {
+              minDist = d;
+              closestIdx = idx;
+            }
+          });
+          activeSnappedVertexIndexRef.current = closestIdx;
         } else {
-          // Trójkąt / Czworokąt / Wielokąt: wierzchołek najbliższy aktualnej pozycji rysika
           const vertices = getShapeVertices(shapeEl);
           if (vertices && vertices.length >= 3) {
             let closestIdx = 0;
@@ -888,17 +1140,21 @@ export const App: React.FC = () => {
     activePointers.current.set(e.pointerId, screenPos);
 
     // Sprawdź czy użytkownik ma aktywny dopasowany kształt w trybie edycji wierzchołków (styl Starnote)
-    if (snappedShape) {
-      const hitVertex = getSnappedShapeVertexAtPoint(worldPos, snappedShape, transform);
+    if (snappedShapeRef.current) {
+      const hitVertex = getSnappedShapeVertexAtPoint(worldPos, snappedShapeRef.current, transform);
       if (hitVertex !== null) {
-        // Dotknięto wierzchołka: zacznij modyfikację tego konkretnego wierzchołka!
+        // Dotknięto wierzchołka/uchwytu: zacznij modyfikację tego konkretnego punktu!
         activeSnappedVertexIndexRef.current = hitVertex;
         isAdjustingSnappedShapeRef.current = true;
         snapStartPointerRef.current = worldPos;
         return;
       } else {
-        // Dotknięto poza wierzchołkami: zatwierdź kształt i kontynuuj nową akcję
+        // Kliknięto w puste pole: zatwierdź kształt, wyjdź z trybu edycji i przełącz na długopis!
         finalizeCurrentSnappedShape();
+        setSelectedElementIds([]);
+        setActiveResizeHandle(null);
+        setCurrentTool('pen');
+        return;
       }
     }
 
@@ -941,8 +1197,9 @@ export const App: React.FC = () => {
 
     // 4. SELECT TOOL:
     if (currentTool === 'select') {
+      const liveElements = elementsRef.current;
       // Check handle on currently selected elements (skalowanie / obrót)
-      const selectedElements = elements.filter((el) => selectedElementIds.includes(el.id));
+      const selectedElements = liveElements.filter((el) => selectedElementIds.includes(el.id));
       if (selectedElements.length > 0) {
         const handle = getHandleAtPoint(worldPos, selectedElements, transform);
         if (handle) {
@@ -963,7 +1220,7 @@ export const App: React.FC = () => {
       }
 
       // Check hit on existing elements
-      const hit = elements.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
+      const hit = liveElements.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
       if (hit && (selectedElementIds.includes(hit.id) || selectedElementIds.length === 0)) {
         // Oblicz nową listę zaznaczonych ID lokalnie — NIE czekaj na setState (React batch!)
         const newSelectedIds = selectedElementIds.includes(hit.id) ? selectedElementIds : [hit.id];
@@ -975,7 +1232,7 @@ export const App: React.FC = () => {
         const initPosMap = new Map<string, Point>();
         const strokePtsMap = new Map<string, Point[]>();
         for (const id of newSelectedIds) {
-          const el = elements.find((item) => item.id === id);
+          const el = liveElements.find((item) => item.id === id);
           if (el) {
             initPosMap.set(id, { x: (el as any).x || 0, y: (el as any).y || 0 });
             if (el.type === 'stroke' || (el.type === 'shape' && (el as ShapeElement).points)) {
@@ -985,7 +1242,7 @@ export const App: React.FC = () => {
         }
         setElementInitialPositions(initPosMap);
         setStrokeInitialPoints(strokePtsMap);
-        draggedInitialElementsRef.current = elements
+        draggedInitialElementsRef.current = liveElements
           .filter((item) => newSelectedIds.includes(item.id))
           .map((el) => JSON.parse(JSON.stringify(el)));
       } else {
@@ -1012,17 +1269,24 @@ export const App: React.FC = () => {
     if (currentTool === 'eraser') {
       setIsDrawing(true);
       if (toolSettings.eraser.mode === 'stroke') {
+        strokeEraseActionRef.current = null;
         deletedInGestureRef.current = [];
-        const hit = elements.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
+        const hit = elementsRef.current.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
         if (hit) {
-          deletedInGestureRef.current.push(hit);
+          const act: { type: 'delete'; elements: CanvasElement[] } = { type: 'delete', elements: [hit] };
+          strokeEraseActionRef.current = act;
+          pushUndoAction(act);
           const next = elementsRef.current.filter((el) => el.id !== hit.id);
           pushToHistory(next);
           networkManagerRef.current?.broadcast({ type: 'element_delete', id: hit.id });
         }
       } else {
-        // Pędzel wycierający: płynny pędzel w kolorze tła
+        // Pędzel wycierający: dzieli linie, kształty i obrazki na niezależne obiekty
+        eraserBeforeElementsRef.current = elementsRef.current.map((el) => JSON.parse(JSON.stringify(el)));
+        erasedImageIdsRef.current.clear();
+        lastEraserPointRef.current = worldPos;
         setCurrentStroke([worldPos]);
+        applyBrushEraserSegment(worldPos, worldPos);
       }
       return;
     }
@@ -1037,6 +1301,7 @@ export const App: React.FC = () => {
         color: toolSettings.laser.color,
         size: toolSettings.laser.size,
         duration: toolSettings.laser.duration,
+        userId: networkManagerRef.current?.getUserId() || 'me',
         break: true, // Oznacza początek nowego pociągnięcia — renderer nie połączy z poprzednim
       };
       laserTrailsRef.current.push(lp);
@@ -1047,7 +1312,7 @@ export const App: React.FC = () => {
     // 8. Drawing Tools (Pen, Highlighter, Shape)
     setIsDrawing(true);
     setCurrentStroke([worldPos]);
-    setSnappedShape(null);
+    updateSnappedShape(null);
     lastAnchorRef.current = worldPos;
 
     networkManagerRef.current?.broadcast({
@@ -1301,21 +1566,35 @@ export const App: React.FC = () => {
     if (currentTool === 'eraser' && (e.buttons === 1 || e.pointerType === 'pen' || isDrawing)) {
       if (toolSettings.eraser.mode === 'stroke') {
         const hit = elementsRef.current.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
-        if (hit && !deletedInGestureRef.current.some((d) => d.id === hit.id)) {
-          deletedInGestureRef.current.push(hit);
+        if (hit) {
+          if (strokeEraseActionRef.current) {
+            if (!strokeEraseActionRef.current.elements.some((d) => d.id === hit.id)) {
+              strokeEraseActionRef.current.elements.push(hit);
+            }
+          } else {
+            const act: { type: 'delete'; elements: CanvasElement[] } = { type: 'delete', elements: [hit] };
+            strokeEraseActionRef.current = act;
+            pushUndoAction(act);
+          }
           const next = elementsRef.current.filter((el) => el.id !== hit.id);
           pushToHistory(next);
           networkManagerRef.current?.broadcast({ type: 'element_delete', id: hit.id });
         }
-      } else {
-        // Pędzel wycierający: zbieramy punkty płynnie jak w białym pędzlu
-        setCurrentStroke((prev) => [...prev, worldPos]);
+      } else if (isDrawing) {
+        const prev = lastEraserPointRef.current || worldPos;
+        applyBrushEraserSegment(prev, worldPos);
+        lastEraserPointRef.current = worldPos;
+        setCurrentStroke([worldPos]);
       }
       return;
     }
 
     // Laser pointer drag (batchowane wysyłanie co 40ms, aby nie blokować brokera MQTT)
     if (currentTool === 'laser' && isDrawing) {
+      const lastLaser = laserTrailsRef.current[laserTrailsRef.current.length - 1];
+      if (lastLaser && !lastLaser.break && Math.hypot(worldPos.x - lastLaser.x, worldPos.y - lastLaser.y) < 2) {
+        return;
+      }
       const lp: LaserPoint = {
         x: Math.round(worldPos.x * 10) / 10,
         y: Math.round(worldPos.y * 10) / 10,
@@ -1323,6 +1602,7 @@ export const App: React.FC = () => {
         color: toolSettings.laser.color,
         size: toolSettings.laser.size,
         duration: toolSettings.laser.duration,
+        userId: networkManagerRef.current?.getUserId() || 'me',
       };
       laserTrailsRef.current.push(lp);
       pendingLaserBatchRef.current.push(lp);
@@ -1342,20 +1622,20 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Interaktywna modyfikacja dopasowanego kształtu (styl Starnote / Procreate)
-    if (isAdjustingSnappedShapeRef.current && snappedShape) {
+    // Interaktywna modyfikacja dopasowanego kształtu — TYLKO gdy aktywny wskaźnik trzyma kształt (nigdy po puszczeniu!)
+    if (isAdjustingSnappedShapeRef.current && snappedShapeRef.current && activePointers.current.has(e.pointerId)) {
+      const currentSnap = snappedShapeRef.current;
       const activeIdx = activeSnappedVertexIndexRef.current ?? 1;
 
-      if (snappedShape.shapeType === 'line' || snappedShape.shapeType === 'arrow' || snappedShape.shapeType === 'double_arrow') {
+      if (currentSnap.shapeType === 'line' || currentSnap.shapeType === 'arrow' || currentSnap.shapeType === 'double_arrow') {
         const pts =
-          snappedShape.points && snappedShape.points.length >= 2
-            ? snappedShape.points
+          currentSnap.points && currentSnap.points.length >= 2
+            ? currentSnap.points
             : [
-                { x: snappedShape.x, y: snappedShape.y },
-                { x: snappedShape.x + snappedShape.width, y: snappedShape.y + snappedShape.height },
+                { x: currentSnap.x, y: currentSnap.y },
+                { x: currentSnap.x + currentSnap.width, y: currentSnap.y + currentSnap.height },
               ];
 
-        // Użytkownik: "jeden koniec jest przymocowany do początku tam gdzie zacząłem rysować, a drugi mogę cały czas przemieścić"
         let p0: Point;
         let p1: Point;
         if (activeIdx === 0) {
@@ -1369,7 +1649,7 @@ export const App: React.FC = () => {
         const newMinY = Math.min(p0.y, p1.y);
         const newWidth = Math.max(1, Math.abs(p1.x - p0.x));
         const newHeight = Math.max(1, Math.abs(p1.y - p0.y));
-        setSnappedShape((prev) =>
+        updateSnappedShape((prev) =>
           prev
             ? {
                 ...prev,
@@ -1384,14 +1664,15 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (snappedShape.shapeType === 'circle') {
-        // Użytkownik: "zmieniać promień okręgu, utrzymując jego środek w miejscu"
-        const cx = snappedShape.x + snappedShape.width / 2;
-        const cy = snappedShape.y + snappedShape.height / 2;
+      if (currentSnap.shapeType === 'circle') {
+        const cx = currentSnap.points?.[0]?.x ?? currentSnap.x + currentSnap.width / 2;
+        const cy = currentSnap.points?.[0]?.y ?? currentSnap.y + currentSnap.height / 2;
         if (activeIdx === 1) {
-          // Zmiana promienia: środek (cx, cy) bezwzględnie w miejscu!
-          const newRadius = Math.max(8, Math.round(Math.hypot(worldPos.x - cx, worldPos.y - cy)));
-          setSnappedShape((prev) =>
+          const dx = worldPos.x - cx;
+          const dy = worldPos.y - cy;
+          const newRadius = Math.max(8, Math.round(Math.hypot(dx, dy)));
+          const ang = Math.atan2(dy, dx);
+          updateSnappedShape((prev) =>
             prev
               ? {
                   ...prev,
@@ -1401,15 +1682,17 @@ export const App: React.FC = () => {
                   height: newRadius * 2,
                   points: [
                     { x: cx, y: cy },
-                    { x: cx + newRadius, y: cy },
+                    { x: cx + newRadius * Math.cos(ang), y: cy + newRadius * Math.sin(ang) },
                   ],
                 }
               : null
           );
         } else if (activeIdx === 0) {
-          // Przemieszczenie całego okręgu za środek
-          const r = snappedShape.width / 2;
-          setSnappedShape((prev) =>
+          const r = currentSnap.width / 2;
+          const prevRim = currentSnap.points?.[1] ?? { x: cx + r, y: cy };
+          const dx = worldPos.x - cx;
+          const dy = worldPos.y - cy;
+          updateSnappedShape((prev) =>
             prev
               ? {
                   ...prev,
@@ -1417,7 +1700,7 @@ export const App: React.FC = () => {
                   y: worldPos.y - r,
                   points: [
                     { x: worldPos.x, y: worldPos.y },
-                    { x: worldPos.x + r, y: worldPos.y },
+                    { x: prevRim.x + dx, y: prevRim.y + dy },
                   ],
                 }
               : null
@@ -1426,20 +1709,86 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Trójkąt / Czworokąt / Wielokąt (Użytkownik: "zaznaczone wszystkie wierzchołki i żeby mógł te wszystkie wierzchołki sobie zmodyfikować")
-      const vertices = getShapeVertices(snappedShape);
+      if (currentSnap.shapeType === 'ellipse') {
+        const cx = currentSnap.x + currentSnap.width / 2;
+        const cy = currentSnap.y + currentSnap.height / 2;
+        if (activeIdx === 0 || activeIdx === 2) {
+          const newRy = Math.max(8, Math.round(Math.abs(worldPos.y - cy)));
+          updateSnappedShape((prev) =>
+            prev ? { ...prev, y: cy - newRy, height: newRy * 2 } : null
+          );
+        } else if (activeIdx === 1 || activeIdx === 3) {
+          const newRx = Math.max(8, Math.round(Math.abs(worldPos.x - cx)));
+          updateSnappedShape((prev) =>
+            prev ? { ...prev, x: cx - newRx, width: newRx * 2 } : null
+          );
+        } else if (activeIdx === 4) {
+          updateSnappedShape((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  x: worldPos.x - prev.width / 2,
+                  y: worldPos.y - prev.height / 2,
+                }
+              : null
+          );
+        }
+        return;
+      }
+
+      if (
+        currentSnap.shapeType === 'star' ||
+        currentSnap.shapeType === 'heart' ||
+        currentSnap.shapeType === 'speech_bubble'
+      ) {
+        const left = currentSnap.x;
+        const top = currentSnap.y;
+        const right = currentSnap.x + currentSnap.width;
+        const bottom = currentSnap.y + currentSnap.height;
+        let newX = left;
+        let newY = top;
+        let newW = currentSnap.width;
+        let newH = currentSnap.height;
+        if (activeIdx === 0) {
+          newX = Math.min(worldPos.x, right - 16);
+          newY = Math.min(worldPos.y, bottom - 16);
+          newW = right - newX;
+          newH = bottom - newY;
+        } else if (activeIdx === 1) {
+          newY = Math.min(worldPos.y, bottom - 16);
+          newW = Math.max(16, worldPos.x - left);
+          newH = bottom - newY;
+        } else if (activeIdx === 2) {
+          newW = Math.max(16, worldPos.x - left);
+          newH = Math.max(16, worldPos.y - top);
+        } else if (activeIdx === 3) {
+          newX = Math.min(worldPos.x, right - 16);
+          newW = right - newX;
+          newH = Math.max(16, worldPos.y - top);
+        }
+        updateSnappedShape((prev) =>
+          prev ? { ...prev, x: newX, y: newY, width: newW, height: newH } : null
+        );
+        return;
+      }
+
+      // Trójkąt / Czworokąt / Wielokąt
+      const vertices = getShapeVertices(currentSnap);
       if (vertices && vertices.length >= 3) {
         const nextVertices = vertices.map((v, i) =>
           i === activeIdx ? { x: Math.round(worldPos.x), y: Math.round(worldPos.y) } : { ...v }
         );
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity,
+          minY = Infinity,
+          maxX = -Infinity,
+          maxY = -Infinity;
         for (const v of nextVertices) {
           if (v.x < minX) minX = v.x;
           if (v.x > maxX) maxX = v.x;
           if (v.y < minY) minY = v.y;
           if (v.y > maxY) maxY = v.y;
         }
-        setSnappedShape((prev) =>
+        updateSnappedShape((prev) =>
           prev
             ? {
                 ...prev,
@@ -1597,29 +1946,67 @@ export const App: React.FC = () => {
       }
     }
 
-    // Obsługa zakończenia gumkowania (zarówno gumka całych linii jak i pędzel)
-    if (currentTool === 'eraser' || deletedInGestureRef.current.length > 0) {
-      if (deletedInGestureRef.current.length > 0) {
-        pushUndoAction({ type: 'delete', elements: [...deletedInGestureRef.current] });
+    // KRYTYCZNE: natychmiast przerwij przeciąganie dopasowanego kształtu przy puszczeniu rysika/myszy,
+    // ale zostaw tryb edycji (widoczne uchwyty) aż do kliknięcia w puste pole lub przycisku Gotowe
+    if (isAdjustingSnappedShapeRef.current) {
+      isAdjustingSnappedShapeRef.current = false;
+      activeSnappedVertexIndexRef.current = null;
+      snappedInitialShapeRef.current = null;
+      snapStartPointerRef.current = null;
+      setIsDrawing(false);
+      setCurrentStroke([]);
+      return;
+    }
+
+    // Obsługa zakończenia gumkowania (zarówno gumka całych linii jak i dzielący pędzel)
+    if (currentTool === 'eraser' || strokeEraseActionRef.current !== null || eraserBeforeElementsRef.current !== null) {
+      if (toolSettings.eraser.mode === 'stroke') {
+        strokeEraseActionRef.current = null;
         deletedInGestureRef.current = [];
-      } else if (currentStroke.length > 0) {
-        const myId = networkManagerRef.current?.getUserId() || 'me';
-        const eraserStroke: StrokeElement = {
-          id: 'eraser_' + Math.random().toString(36).substring(2, 9),
-          type: 'stroke',
-          tool: 'eraser',
-          points: currentStroke,
-          color: boardSettings.backgroundColor,
-          size: toolSettings.eraser.size * 2,
-          opacity: 1,
-          timestamp: Date.now(),
-          userId: myId,
-        };
-        registerMyCreatedElement(eraserStroke);
-        const next = [...elementsRef.current, eraserStroke];
-        pushToHistory(next);
-        networkManagerRef.current?.broadcast({ type: 'element_add', element: eraserStroke });
+      } else if (eraserBeforeElementsRef.current !== null) {
+        if (erasedImageIdsRef.current.size > 0) {
+          const finalList: CanvasElement[] = [];
+          let imagesSplit = false;
+          for (const el of elementsRef.current) {
+            if (el.type === 'image' && erasedImageIdsRef.current.has(el.id)) {
+              const canvas = imageCacheRef.current.get(el.id);
+              if (canvas instanceof HTMLCanvasElement) {
+                const pieces = splitErasedImageIntoComponents(el, canvas, imageCacheRef.current);
+                finalList.push(...pieces);
+                imagesSplit = true;
+              } else {
+                finalList.push(el);
+              }
+            } else {
+              finalList.push(el);
+            }
+          }
+          if (imagesSplit) {
+            elementsRef.current = finalList;
+            setElements(finalList);
+          }
+        }
+
+        const before = eraserBeforeElementsRef.current;
+        const after = elementsRef.current;
+        const afterIds = new Set(after.map((el) => el.id));
+        const beforeIds = new Set(before.map((el) => el.id));
+        const removed = before.filter((el) => !afterIds.has(el.id));
+        const added = after.filter((el) => !beforeIds.has(el.id));
+
+        if (removed.length > 0 || added.length > 0) {
+          pushUndoAction({ type: 'replace', removed, added });
+          for (const r of removed) {
+            networkManagerRef.current?.broadcast({ type: 'element_delete', id: r.id });
+          }
+          for (const a of added) {
+            networkManagerRef.current?.broadcast({ type: 'element_add', element: a });
+          }
+        }
       }
+      lastEraserPointRef.current = null;
+      eraserBeforeElementsRef.current = null;
+      erasedImageIdsRef.current.clear();
       setCurrentStroke([]);
       setIsDrawing(false);
       return;
@@ -1655,10 +2042,7 @@ export const App: React.FC = () => {
       pendingLaserBatchRef.current = [];
     }
 
-    if (snappedShape) {
-      // W stylu Starnote:
-      // Po puszczeniu rysika kształt pozostaje aktywny z widocznymi wszystkimi wierzchołkami!
-      // Użytkownik widzi punkty kontrolne i może dotknąć i zmodyfikować każdy z nich przed zatwierdzeniem!
+    if (snappedShapeRef.current) {
       isAdjustingSnappedShapeRef.current = false;
       activeSnappedVertexIndexRef.current = null;
       setCurrentStroke([]);
@@ -1674,20 +2058,17 @@ export const App: React.FC = () => {
       const myId = networkManagerRef.current?.getUserId() || 'me';
       const p0 = currentStroke[0];
       const pn = currentStroke[currentStroke.length - 1];
-      const newShape: ShapeElement = {
-        id: 'shape_' + Math.random().toString(36).substring(2, 9),
-        type: 'shape',
-        shapeType: currentShape,
-        x: Math.min(p0.x, pn.x),
-        y: Math.min(p0.y, pn.y),
-        width: Math.abs(pn.x - p0.x),
-        height: Math.abs(pn.y - p0.y),
-        points: currentShape === 'line' || currentShape === 'arrow' || currentShape === 'double_arrow' ? [p0, pn] : undefined,
-        color: toolSettings.shape.color,
-        strokeWidth: toolSettings.shape.size,
-        timestamp: Date.now(),
-        userId: myId,
-      };
+      const newShape = buildShapeFromBounds(
+        currentShape,
+        p0,
+        pn,
+        toolSettings.shape.color,
+        toolSettings.shape.size,
+        toolSettings.shape.polygonSides,
+        'shape_' + Math.random().toString(36).substring(2, 9),
+        Date.now(),
+        myId
+      );
       registerMyCreatedElement(newShape);
       pushToHistory([...elementsRef.current.filter((e) => e.id !== newShape.id), newShape]);
       networkManagerRef.current?.broadcast({ type: 'element_add', element: newShape });
@@ -2068,9 +2449,11 @@ export const App: React.FC = () => {
       setSelectedElementIds([imgElement.id]);
       setCurrentTool('select');
 
-      // 3. Upewnij się, że połączenie WebRTC jest aktywne i natychmiast rozgłoś do lobby
-      networkManagerRef.current?.ensureConnection(boardSettings.roomCode);
-      networkManagerRef.current?.broadcast({ type: 'element_add', element: imgElement });
+      // 3. Upewnij się, że połączenie WebRTC jest aktywne i natychmiast rozgłoś do lobby (jeśli w lobby)
+      if (isInLobby) {
+        networkManagerRef.current?.ensureConnection(boardSettings.roomCode);
+        networkManagerRef.current?.broadcast({ type: 'element_add', element: imgElement });
+      }
 
       showToastRef.current('✅ Zdjęcie HD dodane!');
     } catch (err) {
@@ -2312,7 +2695,8 @@ export const App: React.FC = () => {
         onZoomOut={handleZoomOut}
         onResetZoom={handleResetZoom}
         onRecenterBoard={handleRecenterBoard}
-        isHost={connectionStatus === 'host'}
+        isInLobby={isInLobby}
+        isHost={isInLobby && connectionStatus === 'host'}
         onHostForceRefresh={handleHostForceRefresh}
         onImageUpload={handleImageUpload}
         onClearCanvas={handleClearCanvas}
@@ -2327,19 +2711,21 @@ export const App: React.FC = () => {
         onUpdateCircleRadius={handleSetCircleRadius}
       />
 
-      <OffscreenIndicators
-        remoteCursors={remoteCursors}
-        transform={transform}
-        myUserId={networkManagerRef.current?.getUserId() || 'me'}
-        onNavigateTo={(wx, wy, name) => {
-          setTransform((prev) => ({
-            ...prev,
-            x: window.innerWidth / 2 - wx * prev.scale,
-            y: window.innerHeight / 2 - wy * prev.scale,
-          }));
-          showToastRef.current(`📍 Przeniesiono do: ${name}`);
-        }}
-      />
+      {isInLobby && (
+        <OffscreenIndicators
+          remoteCursors={remoteCursors}
+          transform={transform}
+          myUserId={networkManagerRef.current?.getUserId() || 'me'}
+          onNavigateTo={(wx, wy, name) => {
+            setTransform((prev) => ({
+              ...prev,
+              x: window.innerWidth / 2 - wx * prev.scale,
+              y: window.innerHeight / 2 - wy * prev.scale,
+            }));
+            showToastRef.current(`📍 Przeniesiono do: ${name}`);
+          }}
+        />
+      )}
 
       <ShareModal
         isOpen={isShareModalOpen}
@@ -2347,11 +2733,14 @@ export const App: React.FC = () => {
         boardSettings={boardSettings}
         onUpdateSettings={(newSettings) => {
           setBoardSettings((prev) => ({ ...prev, ...newSettings }));
-          networkManagerRef.current?.broadcast({
-            type: 'board_settings_update',
-            settings: newSettings,
-          });
+          if (isInLobby) {
+            networkManagerRef.current?.broadcast({
+              type: 'board_settings_update',
+              settings: newSettings,
+            });
+          }
         }}
+        isInLobby={isInLobby}
         connectedCount={connectedCount}
         connectionStatus={connectionStatus}
         onJoinRoomByCode={handleJoinRoomByCode}
@@ -2365,7 +2754,22 @@ export const App: React.FC = () => {
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         boardSettings={boardSettings}
-        onUpdateSettings={(newSettings) => setBoardSettings((prev) => ({ ...prev, ...newSettings }))}
+        onUpdateSettings={(newSettings) => {
+          setBoardSettings((prev) => ({ ...prev, ...newSettings }));
+          if (isInLobby) {
+            const sharedUpdate: Partial<BoardSettings> = {};
+            if (newSettings.backgroundColor !== undefined) sharedUpdate.backgroundColor = newSettings.backgroundColor;
+            if (newSettings.gridType !== undefined) sharedUpdate.gridType = newSettings.gridType;
+            if (newSettings.gridSize !== undefined) sharedUpdate.gridSize = newSettings.gridSize;
+            if (newSettings.title !== undefined) sharedUpdate.title = newSettings.title;
+            if (Object.keys(sharedUpdate).length > 0) {
+              networkManagerRef.current?.broadcast({
+                type: 'board_settings_update',
+                settings: sharedUpdate,
+              });
+            }
+          }
+        }}
         onExportPNG={handleExportPNG}
         onExportSVG={handleExportSVG}
         onExportJSON={handleExportJSON}

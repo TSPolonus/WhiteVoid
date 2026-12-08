@@ -133,7 +133,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
                 gap: 8,
               }}
             >
-              <span>InfinityDraw by TSPolonus</span>
+              <span>WhiteVoid by Polonus</span>
               <span
                 style={{
                   fontSize: 11,
@@ -144,7 +144,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
                   borderRadius: 6,
                 }}
               >
-                v2.5.8
+                v2.5.9
               </span>
             </div>
             <p style={{ margin: 0, color: '#cbd5e1' }}>
@@ -234,9 +234,9 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
               Twórca
             </div>
             <div style={{ color: '#cbd5e1' }}>
-              © 2026 <strong>TSPolonus</strong> •{' '}
+              © 2026 <strong>Polonus</strong> •{' '}
               <a
-                href="https://github.com/TSPolonus/infinite-whiteboard"
+                href="https://github.com/Polonus/WhiteVoid"
                 target="_blank"
                 rel="noopener noreferrer"
                 style={{
@@ -244,7 +244,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
                   textDecoration: 'underline',
                 }}
               >
-                https://github.com/TSPolonus/infinite-whiteboard
+                https://github.com/Polonus/WhiteVoid
               </a>
             </div>
           </div>

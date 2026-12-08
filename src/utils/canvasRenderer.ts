@@ -212,6 +212,20 @@ export function getShapeVertices(shape: ShapeElement): Point[] | null {
     }
     return pts;
   }
+  if (shapeType === 'polygon') {
+    const n = Math.max(3, Math.min(24, Math.round(shape.sides || 5)));
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const rx = Math.abs(width) / 2;
+    const ry = Math.abs(height) / 2;
+    const startAngle = n === 4 ? -Math.PI / 4 : -Math.PI / 2;
+    const pts: Point[] = [];
+    for (let i = 0; i < n; i++) {
+      const angle = startAngle + (2 * Math.PI * i) / n;
+      pts.push({ x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) });
+    }
+    return pts;
+  }
   return null;
 }
 
@@ -625,7 +639,7 @@ export function drawImageElement(
   ctx.restore();
 }
 
-// Synchronized, Smooth, Ultra-Vivid Laser Beam (Widoczny i wyrazisty u wszystkich uczestników)
+// Synchronized, Smooth, Ultra-Vivid Laser Beam (Gładka wstęga neonowa bez kropek)
 export function drawLaserTrails(
   ctx: CanvasRenderingContext2D,
   laserPoints: LaserPoint[],
@@ -634,93 +648,219 @@ export function drawLaserTrails(
   if (laserPoints.length === 0) return;
 
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
   const defaultDuration = 2400;
 
-  // Rysowanie segmentów linii
-  for (let i = 1; i < laserPoints.length; i++) {
-    const p1 = laserPoints[i - 1];
-    const p2 = laserPoints[i];
-    if (p2.break) continue;
+  // Grupowanie punktów na niezależne pociągnięcia lasera
+  const strokes: LaserPoint[][] = [];
+  let current: LaserPoint[] = [];
 
-    const duration = p2.duration || defaultDuration;
-    const age = now - (p2.receivedAt || p2.timestamp);
-    if (age >= duration || age < 0) continue;
-
-    const progress = 1 - age / duration;
-    const alpha = Math.pow(progress, 1.1);
-    const laserColor = p2.color || '#f43f5e';
-    const baseSize = Math.max(4, p2.size || 8);
-    const outerWidth = baseSize * 2.6 * progress;
-    const innerWidth = Math.max(2, baseSize * 1.1 * progress);
-    const coreWidth = Math.max(1.5, baseSize * 0.5 * progress);
-
-    // Warstwa 1: Szeroka neonowa poświata (zewnętrzna aura)
-    ctx.beginPath();
-    ctx.strokeStyle = laserColor;
-    ctx.globalAlpha = alpha * 0.45;
-    ctx.lineWidth = outerWidth;
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-
-    // Warstwa 2: Nasycony rdzeń koloru lasera
-    ctx.beginPath();
-    ctx.strokeStyle = laserColor;
-    ctx.globalAlpha = alpha * 0.95;
-    ctx.lineWidth = innerWidth;
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-
-    // Warstwa 3: Biały gorący środek (dający efekt prawdziwego lasera)
-    ctx.beginPath();
-    ctx.strokeStyle = '#ffffff';
-    ctx.globalAlpha = alpha * 0.95;
-    ctx.lineWidth = coreWidth;
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-  }
-
-  // Rysowanie świecących głowic / punktów (wyraźna kropka lasera)
   for (let i = 0; i < laserPoints.length; i++) {
     const pt = laserPoints[i];
-    // Rysuj kropkę na początku pociągnięcia lub na końcu
-    const isHead = i === laserPoints.length - 1;
-    if (!pt.break && !isHead && i % 4 !== 0) continue;
+    const prev = current.length > 0 ? current[current.length - 1] : null;
+    const isNewStroke =
+      pt.break ||
+      !prev ||
+      (pt.userId && prev.userId && pt.userId !== prev.userId) ||
+      Math.abs((pt.receivedAt || pt.timestamp) - (prev.receivedAt || prev.timestamp)) > 250 ||
+      Math.hypot(pt.x - prev.x, pt.y - prev.y) > 400;
 
-    const duration = pt.duration || defaultDuration;
-    const age = now - (pt.receivedAt || pt.timestamp);
-    if (age >= duration || age < 0) continue;
+    if (isNewStroke) {
+      if (current.length > 0) strokes.push(current);
+      current = [pt];
+    } else {
+      current.push(pt);
+    }
+  }
+  if (current.length > 0) strokes.push(current);
 
-    const progress = 1 - age / duration;
-    const alpha = Math.pow(progress, 1.1);
-    const laserColor = pt.color || '#f43f5e';
-    const dotRadius = Math.max(3, (pt.size || 8) * (isHead ? 1.4 : 0.8) * progress);
+  for (const rawStroke of strokes) {
+    // Odfiltruj wygasłe punkty
+    const pts = rawStroke.filter((p) => {
+      const dur = p.duration || defaultDuration;
+      const age = now - (p.receivedAt || p.timestamp);
+      return age >= 0 && age < dur;
+    });
+    if (pts.length === 0) continue;
 
-    // Poświata punktu
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, dotRadius * 2, 0, Math.PI * 2);
-    ctx.fillStyle = laserColor;
-    ctx.globalAlpha = alpha * 0.4;
-    ctx.fill();
+    const lastPt = pts[pts.length - 1];
+    const laserColor = lastPt.color || '#f43f5e';
+    const baseSize = Math.max(4, lastPt.size || 8);
 
-    // Kolorowy środek
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, dotRadius, 0, Math.PI * 2);
-    ctx.fillStyle = laserColor;
-    ctx.globalAlpha = alpha * 0.9;
-    ctx.fill();
+    const getProgress = (p: LaserPoint) => {
+      const dur = p.duration || defaultDuration;
+      const age = Math.max(0, now - (p.receivedAt || p.timestamp));
+      return Math.max(0, 1 - age / dur);
+    };
 
-    // Biały rdzeń
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, dotRadius * 0.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = alpha;
-    ctx.fill();
+    // Pojedyncza miękka kropka dla 1 punktu (np. kliknięcie)
+    if (pts.length === 1) {
+      const prog = getProgress(pts[0]);
+      const r = baseSize * 1.45 * prog;
+      const grad = ctx.createRadialGradient(pts[0].x, pts[0].y, 0, pts[0].x, pts[0].y, r * 2);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.28, laserColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = Math.pow(prog, 1.1);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, r * 2, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+
+    // Wygładzenie krzywą kwadratową Beziera przez punkty środkowe (4 podkroki na odcinek)
+    interface SmoothSample {
+      x: number;
+      y: number;
+      progress: number;
+    }
+    const samples: SmoothSample[] = [];
+    const pStartProg = getProgress(pts[0]);
+    samples.push({ x: pts[0].x, y: pts[0].y, progress: pStartProg });
+
+    const SUBSTEPS = 4;
+    if (pts.length === 2) {
+      const p0 = pts[0];
+      const p1 = pts[1];
+      const pr0 = getProgress(p0);
+      const pr1 = getProgress(p1);
+      for (let s = 1; s <= SUBSTEPS; s++) {
+        const t = s / SUBSTEPS;
+        samples.push({
+          x: p0.x + (p1.x - p0.x) * t,
+          y: p0.y + (p1.y - p0.y) * t,
+          progress: pr0 + (pr1 - pr0) * t,
+        });
+      }
+    } else {
+      let prevMidX = pts[0].x;
+      let prevMidY = pts[0].y;
+      let prevMidProg = pStartProg;
+
+      for (let i = 1; i < pts.length - 1; i++) {
+        const curr = pts[i];
+        const next = pts[i + 1];
+        const midX = (curr.x + next.x) * 0.5;
+        const midY = (curr.y + next.y) * 0.5;
+        const currProg = getProgress(curr);
+        const midProg = (currProg + getProgress(next)) * 0.5;
+
+        for (let s = 1; s <= SUBSTEPS; s++) {
+          const t = s / SUBSTEPS;
+          const mt = 1 - t;
+          samples.push({
+            x: mt * mt * prevMidX + 2 * mt * t * curr.x + t * t * midX,
+            y: mt * mt * prevMidY + 2 * mt * t * curr.y + t * t * midY,
+            progress: mt * mt * prevMidProg + 2 * mt * t * currProg + t * t * midProg,
+          });
+        }
+        prevMidX = midX;
+        prevMidY = midY;
+        prevMidProg = midProg;
+      }
+
+      // Ostatni odcinek do końcowego punktu
+      const endPt = pts[pts.length - 1];
+      const endProg = getProgress(endPt);
+      for (let s = 1; s <= SUBSTEPS; s++) {
+        const t = s / SUBSTEPS;
+        samples.push({
+          x: prevMidX + (endPt.x - prevMidX) * t,
+          y: prevMidY + (endPt.y - prevMidY) * t,
+          progress: prevMidProg + (endProg - prevMidProg) * t,
+        });
+      }
+    }
+
+    // Wyznacz wektory normalne w każdym próbkowanym punkcie
+    const K = samples.length;
+    if (K < 2) continue;
+    const normals: { nx: number; ny: number }[] = [];
+    for (let k = 0; k < K; k++) {
+      const prev = samples[Math.max(0, k - 1)];
+      const next = samples[Math.min(K - 1, k + 1)];
+      let tx = next.x - prev.x;
+      let ty = next.y - prev.y;
+      const len = Math.hypot(tx, ty);
+      if (len < 1e-4) {
+        normals.push(normals.length > 0 ? normals[normals.length - 1] : { nx: 0, ny: 1 });
+      } else {
+        tx /= len;
+        ty /= len;
+        normals.push({ nx: -ty, ny: tx });
+      }
+    }
+
+    // Rysowanie ciągłej zwężającej się wstęgi (tapered ribbon) w 3 warstwach
+    const drawRibbonLayer = (
+      fillStyle: string,
+      widthScale: number,
+      widthExp: number,
+      alphaScale: number,
+      alphaExp: number,
+      glowBlur: number
+    ) => {
+      ctx.save();
+      ctx.fillStyle = fillStyle;
+      if (glowBlur > 0) {
+        ctx.shadowColor = fillStyle;
+        ctx.shadowBlur = glowBlur;
+      }
+
+      for (let k = 0; k < K - 1; k++) {
+        const a = samples[k];
+        const b = samples[k + 1];
+        const avgProg = (a.progress + b.progress) * 0.5;
+        if (avgProg <= 0.01) continue;
+
+        const wA = Math.max(0.25, baseSize * widthScale * Math.pow(a.progress, widthExp));
+        const wB = Math.max(0.25, baseSize * widthScale * Math.pow(b.progress, widthExp));
+        const nA = normals[k];
+        const nB = normals[k + 1];
+
+        ctx.globalAlpha = Math.min(1, alphaScale * Math.pow(avgProg, alphaExp));
+        ctx.beginPath();
+        ctx.moveTo(a.x + nA.nx * wA, a.y + nA.ny * wA);
+        ctx.lineTo(b.x + nB.nx * wB, b.y + nB.ny * wB);
+        ctx.lineTo(b.x - nB.nx * wB, b.y - nB.ny * wB);
+        ctx.lineTo(a.x - nA.nx * wA, a.y - nA.ny * wA);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.restore();
+    };
+
+    // Warstwa 1: Miękka zewnętrzna neonowa poświata
+    drawRibbonLayer(laserColor, 1.15, 0.75, 0.28, 1.15, baseSize * 1.4);
+    // Warstwa 2: Nasycony kolorowy korpus
+    drawRibbonLayer(laserColor, 0.52, 0.85, 0.92, 1.1, 0);
+    // Warstwa 3: Gorący biały rdzeń
+    drawRibbonLayer('#ffffff', 0.22, 0.9, 0.95, 1.15, 0);
+
+    // Miękka świecąca głowica na samym końcu wskaźnika (bez kropek na ogonie)
+    const headAge = now - (lastPt.receivedAt || lastPt.timestamp);
+    if (headAge >= 0 && headAge < 220) {
+      const headSample = samples[K - 1];
+      const headAlpha = (1 - headAge / 220) * headSample.progress;
+      const tipR = Math.max(4, baseSize * 1.65);
+      const grad = ctx.createRadialGradient(
+        headSample.x,
+        headSample.y,
+        0,
+        headSample.x,
+        headSample.y,
+        tipR
+      );
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.28, laserColor);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = headAlpha;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(headSample.x, headSample.y, tipR, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();
@@ -1252,6 +1392,59 @@ export function eraseStrokePixels(
   return newStrokes;
 }
 
+function drawSnappedVertexDot(
+  ctx: CanvasRenderingContext2D,
+  p: Point,
+  handleR: number,
+  scale: number,
+  isActive: boolean
+) {
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, isActive ? handleR * 1.35 : handleR, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 6 / scale;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = isActive ? '#38bdf8' : '#0284c7';
+  ctx.lineWidth = 3 / scale;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, handleR * 0.45, 0, Math.PI * 2);
+  ctx.fillStyle = isActive ? '#0284c7' : '#38bdf8';
+  ctx.fill();
+}
+
+function getSnappedNonPolyHandles(shape: ShapeElement): { center?: Point; handles: Point[] } | null {
+  if (shape.shapeType === 'ellipse') {
+    const cx = shape.x + shape.width / 2;
+    const cy = shape.y + shape.height / 2;
+    const rx = Math.abs(shape.width) / 2;
+    const ry = Math.abs(shape.height) / 2;
+    return {
+      center: { x: cx, y: cy },
+      handles: [
+        { x: cx, y: cy - ry }, // 0: góra
+        { x: cx + rx, y: cy }, // 1: prawo
+        { x: cx, y: cy + ry }, // 2: dół
+        { x: cx - rx, y: cy }, // 3: lewo
+      ],
+    };
+  }
+  if (shape.shapeType === 'star' || shape.shapeType === 'heart' || shape.shapeType === 'speech_bubble') {
+    return {
+      handles: [
+        { x: shape.x, y: shape.y }, // 0: TL
+        { x: shape.x + shape.width, y: shape.y }, // 1: TR
+        { x: shape.x + shape.width, y: shape.y + shape.height }, // 2: BR
+        { x: shape.x, y: shape.y + shape.height }, // 3: BL
+      ],
+    };
+  }
+  return null;
+}
+
 /**
  * Rysuje interaktywne wskaźniki wierzchołków dla dopasowanego kształtu (styl Starnote / Procreate)
  * Pozwala użytkownikowi widzieć wszystkie wierzchołki kształtu i modyfikować każdy z nich przed zatwierdzeniem.
@@ -1273,81 +1466,47 @@ export function drawSnappedShapeEditHandles(
             { x: shape.x, y: shape.y },
             { x: shape.x + shape.width, y: shape.y + shape.height },
           ];
-
-    pts.forEach((p, idx) => {
-      const isActive = activeVertexIdx === idx;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, isActive ? handleR * 1.35 : handleR, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = 'rgba(0,0,0,0.35)';
-      ctx.shadowBlur = 6 / transform.scale;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = isActive ? '#38bdf8' : '#0284c7';
-      ctx.lineWidth = 3 / transform.scale;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, handleR * 0.45, 0, Math.PI * 2);
-      ctx.fillStyle = isActive ? '#0284c7' : '#38bdf8';
-      ctx.fill();
-    });
+    pts.forEach((p, idx) => drawSnappedVertexDot(ctx, p, handleR, transform.scale, activeVertexIdx === idx));
   } else if (shape.shapeType === 'circle') {
-    const cx = shape.x + shape.width / 2;
-    const cy = shape.y + shape.height / 2;
+    const cx = shape.points?.[0]?.x ?? shape.x + shape.width / 2;
+    const cy = shape.points?.[0]?.y ?? shape.y + shape.height / 2;
     const r = shape.width / 2;
+    const rimPt = shape.points?.[1] ?? { x: cx + r, y: cy };
 
-    // Kotwica środka okręgu
+    // Kotwica środka okręgu (idx 0)
     ctx.beginPath();
     ctx.arc(cx, cy, 5 / transform.scale, 0, Math.PI * 2);
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = activeVertexIdx === 0 ? '#0284c7' : '#38bdf8';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.5 / transform.scale;
     ctx.fill();
     ctx.stroke();
 
-    // Uchwyt promienia na krawędzi
-    const rimX = cx + r;
-    const rimY = cy;
-    const isActive = activeVertexIdx === 1;
-
-    ctx.beginPath();
-    ctx.arc(rimX, rimY, isActive ? handleR * 1.35 : handleR, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(0,0,0,0.35)';
-    ctx.shadowBlur = 6 / transform.scale;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = isActive ? '#38bdf8' : '#0284c7';
-    ctx.lineWidth = 3 / transform.scale;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(rimX, rimY, handleR * 0.45, 0, Math.PI * 2);
-    ctx.fillStyle = isActive ? '#0284c7' : '#38bdf8';
-    ctx.fill();
+    // Uchwyt promienia na krawędzi (idx 1)
+    drawSnappedVertexDot(ctx, rimPt, handleR, transform.scale, activeVertexIdx === 1);
   } else {
-    // Wielokąty: Trójkąt, Kwadrat, Prostokąt, Pięciokąt, itp.
-    const vertices = getShapeVertices(shape);
-    if (vertices && vertices.length >= 3) {
-      vertices.forEach((p, idx) => {
-        const isActive = activeVertexIdx === idx;
+    const nonPoly = getSnappedNonPolyHandles(shape);
+    if (nonPoly) {
+      if (nonPoly.center) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isActive ? handleR * 1.35 : handleR, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = 'rgba(0,0,0,0.35)';
-        ctx.shadowBlur = 6 / transform.scale;
+        ctx.arc(nonPoly.center.x, nonPoly.center.y, 5 / transform.scale, 0, Math.PI * 2);
+        ctx.fillStyle = activeVertexIdx === 4 ? '#0284c7' : '#38bdf8';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5 / transform.scale;
         ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = isActive ? '#38bdf8' : '#0284c7';
-        ctx.lineWidth = 3 / transform.scale;
         ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, handleR * 0.45, 0, Math.PI * 2);
-        ctx.fillStyle = isActive ? '#0284c7' : '#38bdf8';
-        ctx.fill();
-      });
+      }
+      nonPoly.handles.forEach((p, idx) =>
+        drawSnappedVertexDot(ctx, p, handleR, transform.scale, activeVertexIdx === idx)
+      );
+    } else {
+      // Wielokąty: Trójkąt, Kwadrat, Prostokąt, Romb, Równoległobok, Pięciokąt, itp.
+      const vertices = getShapeVertices(shape);
+      if (vertices && vertices.length >= 3) {
+        vertices.forEach((p, idx) =>
+          drawSnappedVertexDot(ctx, p, handleR, transform.scale, activeVertexIdx === idx)
+        );
+      }
     }
   }
 
@@ -1381,16 +1540,30 @@ export function getSnappedShapeVertexAtPoint(
   }
 
   if (shape.shapeType === 'circle') {
-    const cx = shape.x + shape.width / 2;
-    const cy = shape.y + shape.height / 2;
+    const cx = shape.points?.[0]?.x ?? shape.x + shape.width / 2;
+    const cy = shape.points?.[0]?.y ?? shape.y + shape.height / 2;
     const r = shape.width / 2;
+    const rimPt = shape.points?.[1] ?? { x: cx + r, y: cy };
     // Uchwyt promienia (krawędź)
-    if (Math.hypot(worldPos.x - (cx + r), worldPos.y - cy) <= threshold) {
+    if (Math.hypot(worldPos.x - rimPt.x, worldPos.y - rimPt.y) <= threshold) {
       return 1;
     }
     // Uchwyt środka
     if (Math.hypot(worldPos.x - cx, worldPos.y - cy) <= threshold) {
       return 0;
+    }
+    return null;
+  }
+
+  const nonPoly = getSnappedNonPolyHandles(shape);
+  if (nonPoly) {
+    for (let i = 0; i < nonPoly.handles.length; i++) {
+      if (Math.hypot(worldPos.x - nonPoly.handles[i].x, worldPos.y - nonPoly.handles[i].y) <= threshold) {
+        return i;
+      }
+    }
+    if (nonPoly.center && Math.hypot(worldPos.x - nonPoly.center.x, worldPos.y - nonPoly.center.y) <= threshold) {
+      return 4;
     }
     return null;
   }

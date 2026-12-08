@@ -39,6 +39,7 @@ export interface NetworkCallbacks {
   onConnectionStatusChange: (status: 'disconnected' | 'connecting' | 'connected' | 'host') => void;
   onForceRefreshImages?: () => void;
   onForceRefreshAll?: (elements: CanvasElement[], settings: BoardSettings) => void;
+  onBoardSettingsUpdate?: (settings: Partial<BoardSettings>) => void;
   onNetworkError?: () => void;
 }
 
@@ -50,7 +51,10 @@ interface WireEnvelope {
 
 // Globalne, bezpieczne brokery WebSocket WSS o najniższym opóźnieniu w Europie (z opcją brokera własnego/lokalnego)
 export function getBrokersList(): string[] {
-  const custom = typeof window !== 'undefined' ? localStorage.getItem('infinity_custom_broker')?.trim() : null;
+  const custom =
+    typeof window !== 'undefined'
+      ? (localStorage.getItem('whitevoid_custom_broker') || localStorage.getItem('infinity_custom_broker'))?.trim()
+      : null;
   const list: string[] = [];
   if (custom && (custom.startsWith('ws://') || custom.startsWith('wss://'))) {
     list.push(custom);
@@ -333,7 +337,12 @@ export class BoardNetworkManager {
 
       case 'laser_stroke': {
         const now = Date.now();
-        const adjustedPoints = msg.points.map((p) => ({ ...p, receivedAt: now }));
+        const lastTs = msg.points.length > 0 ? msg.points[msg.points.length - 1].timestamp : now;
+        const adjustedPoints = msg.points.map((p) => ({
+          ...p,
+          userId: p.userId || senderId,
+          receivedAt: now - Math.min(200, Math.max(0, lastTs - p.timestamp)),
+        }));
         this.callbacks.onLaserStroke(adjustedPoints);
         break;
       }
@@ -355,6 +364,7 @@ export class BoardNetworkManager {
         break;
 
       case 'board_settings_update':
+        this.callbacks.onBoardSettingsUpdate?.(msg.settings);
         break;
     }
   }
