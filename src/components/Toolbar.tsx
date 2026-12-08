@@ -272,6 +272,8 @@ const getShapePolishName = (shapeType: ShapeType): string => {
       return 'Sześcian 3D';
     case 'cylinder_3d':
       return 'Walec 3D';
+    case 'function_graph':
+      return 'Wykres f(x)';
     default:
       return 'Kształt';
   }

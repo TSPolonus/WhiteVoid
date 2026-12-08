@@ -503,14 +503,15 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
       ctx.stroke();
       break;
     }
+    case 'function_graph':
     case 'coordinate_grid':
     case 'axes_2d': {
       const cx = x + width / 2;
       const cy = y + height / 2;
       const step = Math.max(16, Math.min(Math.abs(width), Math.abs(height)) / 8);
 
-      // Opcjonalna siatka kratkowa dla układu współrzędnych
-      if (shapeType === 'coordinate_grid') {
+      // Opcjonalna siatka kratkowa dla układu współrzędnych i wykresów funkcji
+      if (shapeType === 'coordinate_grid' || shapeType === 'function_graph') {
         ctx.save();
         ctx.globalAlpha = 0.22;
         ctx.lineWidth = Math.max(1, shape.strokeWidth * 0.45);
@@ -582,6 +583,33 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
       ctx.fillText('y', cx + fontSize * 0.55, y + fontSize * 0.95);
       ctx.font = `600 ${Math.max(9, fontSize * 0.85)}px sans-serif`;
       ctx.fillText('0', cx - fontSize * 0.95, cy + fontSize * 1.05);
+
+      if (shapeType === 'function_graph' && shape.graphSegments && shape.graphSegments.length > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, width, height);
+        ctx.clip();
+        ctx.strokeStyle = shape.graphCurveColor || '#2563eb';
+        ctx.lineWidth = Math.max(2, shape.strokeWidth * 1.45);
+        for (const seg of shape.graphSegments) {
+          if (seg.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(x + seg[0].x * width, y + seg[0].y * height);
+          for (let i = 1; i < seg.length; i++) {
+            ctx.lineTo(x + seg[i].x * width, y + seg[i].y * height);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        if (shape.graphLabel) {
+          ctx.save();
+          ctx.fillStyle = shape.graphCurveColor || '#2563eb';
+          ctx.font = `600 ${Math.max(11, Math.min(16, Math.min(Math.abs(width), Math.abs(height)) * 0.055))}px sans-serif`;
+          ctx.fillText(shape.graphLabel, x + 8, y + 18);
+          ctx.restore();
+        }
+      }
       break;
     }
     case 'number_line': {
@@ -1693,7 +1721,8 @@ function getSnappedNonPolyHandles(shape: ShapeElement): { center?: Point; handle
     shape.shapeType === 'angle_arc' ||
     shape.shapeType === 'parabola' ||
     shape.shapeType === 'cube_3d' ||
-    shape.shapeType === 'cylinder_3d'
+    shape.shapeType === 'cylinder_3d' ||
+    shape.shapeType === 'function_graph'
   ) {
     return {
       handles: [

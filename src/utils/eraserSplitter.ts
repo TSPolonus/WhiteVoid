@@ -401,7 +401,7 @@ export function shapeToPolylines(shape: ShapeElement): { polylines: Point[][]; i
     return { polylines: [applyRot(pts)], isClosed: true };
   }
 
-  if (shapeType === 'axes_2d' || shapeType === 'coordinate_grid') {
+  if (shapeType === 'axes_2d' || shapeType === 'coordinate_grid' || shapeType === 'function_graph') {
     const cx = x + width / 2;
     const cy = y + height / 2;
     const arrowLen = Math.max(8, Math.min(16, shape.strokeWidth * 3.5));
@@ -411,6 +411,13 @@ export function shapeToPolylines(shape: ShapeElement): { polylines: Point[][]; i
       applyRot([{ x: x + width - arrowLen, y: cy - arrowLen * 0.5 }, { x: x + width, y: cy }, { x: x + width - arrowLen, y: cy + arrowLen * 0.5 }]),
       applyRot([{ x: cx - arrowLen * 0.5, y: y + arrowLen }, { x: cx, y }, { x: cx + arrowLen * 0.5, y: y + arrowLen }]),
     ];
+    if (shapeType === 'function_graph' && shape.graphSegments) {
+      for (const seg of shape.graphSegments) {
+        if (seg.length >= 2) {
+          lines.push(applyRot(seg.map((pt) => ({ x: x + pt.x * width, y: y + pt.y * height }))));
+        }
+      }
+    }
     return { polylines: lines, isClosed: false };
   }
 

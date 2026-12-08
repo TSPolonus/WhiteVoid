@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   Calculator,
   X,
@@ -11,11 +11,15 @@ import {
   Wrench,
   Equal,
   GripHorizontal,
+  Plus,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   evaluateExpression,
   solveSingleVariableEquation,
-  solveLinearSystem2x2,
+  solveEquationSystem,
   analyzeFunction,
   primeFactorization,
   gcdWithSteps,
@@ -23,6 +27,7 @@ import {
   formatNumber,
   type AngleMode,
 } from '../utils/mathEngine';
+import { MathFormulaEditor, type MathFormulaEditorHandle } from './MathFormulaEditor';
 
 interface CalculatorWindowProps {
   isOpen: boolean;
@@ -319,34 +324,26 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
   const [preferFraction, setPreferFraction] = useState<boolean>(false);
   const [showSteps, setShowSteps] = useState<boolean>(false);
   const [sciExpr, setSciExpr] = useState<string>('2*sin(30) + sqrt(16)');
+  const [sciHasEmpty, setSciHasEmpty] = useState<boolean>(false);
   const [ans, setAns] = useState<number>(0);
-  const sciInputRef = useRef<HTMLInputElement>(null);
+  const sciEditorRef = useRef<MathFormulaEditorHandle>(null);
+
+  const handleSciEditorChange = useCallback((serialized: string, hasEmpty: boolean) => {
+    setSciExpr(serialized);
+    setSciHasEmpty(hasEmpty);
+  }, []);
 
   const liveSciEval = useMemo(() => {
-    if (!sciExpr.trim()) return null;
+    if (!sciExpr.trim() || sciHasEmpty) return null;
     return evaluateExpression(sciExpr, { angleMode, ans });
-  }, [sciExpr, angleMode, ans]);
+  }, [sciExpr, sciHasEmpty, angleMode, ans]);
 
   const insertSciText = (snippet: string, cursorBack = 0) => {
-    const input = sciInputRef.current;
-    if (!input) {
-      setSciExpr((prev) => prev + snippet);
-      return;
-    }
-    const start = input.selectionStart ?? sciExpr.length;
-    const end = input.selectionEnd ?? sciExpr.length;
-    const next = sciExpr.slice(0, start) + snippet + sciExpr.slice(end);
-    setSciExpr(next);
-    window.requestAnimationFrame(() => {
-      if (sciInputRef.current) {
-        const pos = start + snippet.length - cursorBack;
-        sciInputRef.current.focus();
-        sciInputRef.current.setSelectionRange(pos, pos);
-      }
-    });
+    sciEditorRef.current?.insertText(snippet, cursorBack);
   };
 
   const commitSciEval = () => {
+    if (sciHasEmpty || !sciExpr.trim()) return;
     const res = evaluateExpression(sciExpr, { angleMode, ans });
     if (!res.error && Number.isFinite(res.value)) {
       setAns(res.value);
@@ -359,41 +356,86 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
   // ==================== STAN ZAKŁADKI RÓWNANIA ====================
   const [eqMode, setEqMode] = useState<'single' | 'system'>('single');
   const [singleEqInput, setSingleEqInput] = useState<string>('2x^2 - 5x + 2 = 0');
-  const [sysA1, setSysA1] = useState('2');
-  const [sysB1, setSysB1] = useState('1');
-  const [sysC1, setSysC1] = useState('5');
-  const [sysA2, setSysA2] = useState('1');
-  const [sysB2, setSysB2] = useState('-1');
-  const [sysC2, setSysC2] = useState('1');
+  const [singleEqHasEmpty, setSingleEqHasEmpty] = useState<boolean>(false);
+  const eqEditorRef = useRef<MathFormulaEditorHandle>(null);
 
-  const singleEqSolution = useMemo(
-    () => solveSingleVariableEquation(singleEqInput, angleMode),
-    [singleEqInput, angleMode]
-  );
+  const handleEqEditorChange = useCallback((serialized: string, hasEmpty: boolean) => {
+    setSingleEqInput(serialized);
+    setSingleEqHasEmpty(hasEmpty);
+  }, []);
+
+  const [systemEquations, setSystemEquations] = useState<string[]>([
+    '2x + y = 5',
+    'x - y = 1',
+  ]);
+  const [activeSysIdx, setActiveSysIdx] = useState<number>(0);
+  const sysInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  const singleEqSolution = useMemo(() => {
+    if (singleEqHasEmpty) {
+      return {
+        title: 'Równanie',
+        steps: [],
+        answer: '',
+        roots: [],
+        error: 'Uzupełnij wszystkie puste pola □ w równaniu',
+      };
+    }
+    return solveSingleVariableEquation(singleEqInput, angleMode);
+  }, [singleEqInput, singleEqHasEmpty, angleMode]);
 
   const systemSolution = useMemo(
-    () =>
-      solveLinearSystem2x2(
-        Number(sysA1),
-        Number(sysB1),
-        Number(sysC1),
-        Number(sysA2),
-        Number(sysB2),
-        Number(sysC2)
-      ),
-    [sysA1, sysB1, sysC1, sysA2, sysB2, sysC2]
+    () => solveEquationSystem(systemEquations, angleMode),
+    [systemEquations, angleMode]
   );
+
+  const insertIntoSystemRow = (snippet: string) => {
+    const idx = Math.max(0, Math.min(systemEquations.length - 1, activeSysIdx));
+    const el = sysInputRefs.current[idx];
+    const currentVal = systemEquations[idx] || '';
+    const start = el?.selectionStart ?? currentVal.length;
+    const end = el?.selectionEnd ?? currentVal.length;
+    const nextVal = currentVal.slice(0, start) + snippet + currentVal.slice(end);
+    setSystemEquations((prev) => prev.map((row, rIdx) => (rIdx === idx ? nextVal : row)));
+    window.requestAnimationFrame(() => {
+      const target = sysInputRefs.current[idx];
+      if (target) {
+        const pos = start + snippet.length;
+        target.focus();
+        target.setSelectionRange(pos, pos);
+      }
+    });
+  };
 
   // ==================== STAN ZAKŁADKI FUNKCJE f(x) ====================
   const [funcExpr, setFuncExpr] = useState<string>('x^2 - 4');
+  const [funcHasEmpty, setFuncHasEmpty] = useState<boolean>(false);
   const [funcX0, setFuncX0] = useState<string>('2');
   const [funcMin, setFuncMin] = useState<string>('-5');
   const [funcMax, setFuncMax] = useState<string>('5');
+  const funcEditorRef = useRef<MathFormulaEditorHandle>(null);
+
+  const handleFuncEditorChange = useCallback((serialized: string, hasEmpty: boolean) => {
+    setFuncExpr(serialized);
+    setFuncHasEmpty(hasEmpty);
+  }, []);
 
   const funcAnalysis = useMemo(() => {
     const x0 = Number(funcX0) || 0;
     const xMin = Number(funcMin);
     const xMax = Number(funcMax);
+    if (funcHasEmpty) {
+      return {
+        samples: [],
+        yAtX0: null,
+        derivativeAtX0: null,
+        integral: null,
+        roots: [],
+        minPoint: null,
+        maxPoint: null,
+        error: 'Uzupełnij puste pola □ we wzorze funkcji',
+      };
+    }
     return analyzeFunction(
       funcExpr,
       x0,
@@ -401,7 +443,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
       Number.isFinite(xMax) ? xMax : 5,
       angleMode
     );
-  }, [funcExpr, funcX0, funcMin, funcMax, angleMode]);
+  }, [funcExpr, funcHasEmpty, funcX0, funcMin, funcMax, angleMode]);
 
   // ==================== STAN ZAKŁADKI NARZĘDZIA ====================
   const [factorInput, setFactorInput] = useState<string>('360');
@@ -970,11 +1012,12 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
           </div>
 
           <div style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
-            {/* ---- ZAKŁADKA 1: OBLICZENIA NAUKOWE ---- */}
+            {/* ---- ZAKŁADKA 1: OBLICZENIA NAUKOWE (WIZUALNY EDYTOR) ---- */}
             {sciTab === 'calc' && (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
                     style={{
                       padding: '3px 8px',
@@ -991,6 +1034,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     {angleMode}
                   </button>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setPreferFraction((p) => !p)}
                     style={{
                       padding: '3px 8px',
@@ -1007,6 +1051,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     S⇔D
                   </button>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowSteps((p) => !p)}
                     style={{
                       padding: '3px 8px',
@@ -1022,6 +1067,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     Kroki
                   </button>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setShowHistory((p) => !p)}
                     style={{
                       padding: '3px 8px',
@@ -1036,65 +1082,106 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   >
                     Historia
                   </button>
-                  <span style={{ fontSize: 10.5, color: '#64748b', marginLeft: 'auto' }}>
-                    Ans = {formatNumber(ans)}
-                  </span>
+
+                  {/* Nawigacja pomiędzy polami □ (wykładnik, stopień pierwiastka, ułamek) */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginLeft: 'auto' }}>
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => sciEditorRef.current?.moveCursor(-1)}
+                      title="Przesuń kursor w lewo / poprzednie pole"
+                      style={{
+                        width: 24,
+                        height: 22,
+                        borderRadius: 6,
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: '#cbd5e1',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => sciEditorRef.current?.moveCursor(1)}
+                      title="Przesuń kursor w prawo / następne pole"
+                      style={{
+                        width: 24,
+                        height: 22,
+                        borderRadius: 6,
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        background: 'rgba(255,255,255,0.06)',
+                        color: '#cbd5e1',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                    <span style={{ fontSize: 10.5, color: '#64748b', marginLeft: 4 }}>
+                      Ans={formatNumber(ans)}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Pole wyrażenia + podgląd wyniku na żywo */}
-                <div
-                  style={{
-                    background: 'rgba(2, 6, 23, 0.72)',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    borderRadius: 12,
-                    padding: '8px 10px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <input
-                    ref={sciInputRef}
-                    type="text"
-                    value={sciExpr}
-                    onChange={(e) => setSciExpr(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') commitSciEval();
-                    }}
-                    placeholder="Wpisz wyrażenie, np. 2*sin(30) + sqrt(16)..."
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      outline: 'none',
-                      color: '#f8fafc',
-                      fontSize: 15,
-                      fontWeight: 600,
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                      width: '100%',
-                    }}
+                {/* Wizualny edytor wyrażeń z potęgami w indeksie górnym i pierwiastkami */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <MathFormulaEditor
+                    ref={sciEditorRef}
+                    initialExpression="2*sin(30) + sqrt(16)"
+                    placeholder="Wpisz wyrażenie matematyczne..."
+                    onChange={handleSciEditorChange}
+                    onEnter={commitSciEval}
                   />
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 5 }}>
-                    <span style={{ fontSize: 11, color: liveSciEval?.error ? '#f87171' : '#94a3b8' }}>
-                      {liveSciEval?.error
-                        ? liveSciEval.error
-                        : liveSciEval?.fraction && liveSciEval.fraction !== liveSciEval.formatted
-                          ? preferFraction
-                            ? `≈ ${liveSciEval.formatted}`
-                            : `Ułamek: ${liveSciEval.fraction}`
-                          : 'Wynik na żywo'}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      background: 'rgba(2, 6, 23, 0.55)',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      borderRadius: 10,
+                      padding: '5px 10px',
+                    }}
+                  >
+                    <span style={{ fontSize: 11, color: sciHasEmpty ? '#fbbf24' : liveSciEval?.error ? '#f87171' : '#94a3b8' }}>
+                      {sciHasEmpty
+                        ? 'Kliknij puste pole □ i wpisz wartość'
+                        : liveSciEval?.error
+                          ? liveSciEval.error
+                          : liveSciEval?.fraction && liveSciEval.fraction !== liveSciEval.formatted
+                            ? preferFraction
+                              ? `≈ ${liveSciEval.formatted}`
+                              : `Ułamek: ${liveSciEval.fraction}`
+                            : 'Wynik na żywo'}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: 19, fontWeight: 700, color: liveSciEval?.error ? '#f87171' : '#38bdf8', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
-                        {liveSciEval
-                          ? liveSciEval.error
-                            ? 'Błąd'
-                            : preferFraction && liveSciEval.fraction
-                              ? liveSciEval.fraction
-                              : liveSciEval.formatted
-                          : '0'}
+                      <span
+                        style={{
+                          fontSize: 18,
+                          fontWeight: 700,
+                          color: sciHasEmpty ? '#94a3b8' : liveSciEval?.error ? '#f87171' : '#38bdf8',
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        }}
+                      >
+                        {sciHasEmpty
+                          ? '…'
+                          : liveSciEval
+                            ? liveSciEval.error
+                              ? 'Błąd'
+                              : preferFraction && liveSciEval.fraction
+                                ? liveSciEval.fraction
+                                : liveSciEval.formatted
+                            : '0'}
                       </span>
-                      {liveSciEval && !liveSciEval.error && (
+                      {liveSciEval && !liveSciEval.error && !sciHasEmpty && (
                         <button
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() =>
                             copyValue(
                               preferFraction && liveSciEval.fraction ? liveSciEval.fraction : liveSciEval.formatted,
@@ -1158,7 +1245,8 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                       history.map((h, i) => (
                         <button
                           key={i}
-                          onClick={() => setSciExpr(h.expr)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => sciEditorRef.current?.setFromPlain(h.expr)}
                           style={{
                             display: 'flex',
                             justifyContent: 'space-between',
@@ -1179,96 +1267,146 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   </div>
                 )}
 
-                {/* Klawiatura naukowa 5-kolumnowa */}
+                {/* Klawiatura naukowa 5-kolumnowa z wizualnymi szablonami */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     style={{ ...sciKeyStyle('fn'), background: secondFn ? 'rgba(56,189,248,0.28)' : 'rgba(255,255,255,0.08)', color: secondFn ? '#38bdf8' : '#e2e8f0' }}
                     onClick={() => setSecondFn((p) => !p)}
                   >
                     2nd
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('pi')}>π</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('e')}>e</button>
-                  <button style={sciKeyStyle('danger')} onClick={() => setSciExpr('')}>C</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('π')}>π</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('e')}>e</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('danger')} onClick={() => sciEditorRef.current?.clear()}>C</button>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     style={sciKeyStyle('danger')}
-                    onClick={() => setSciExpr((p) => (p.length > 0 ? p.slice(0, -1) : ''))}
-                    title="Cofnij znak"
+                    onClick={() => sciEditorRef.current?.backspace()}
+                    title="Cofnij"
                   >
                     <Delete size={14} />
                   </button>
 
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? '^3' : '^2')}>
-                    {secondFn ? 'x³' : 'x²'}
+                  {/* Wiersz wizualnych potęg, ułamków i pierwiastków */}
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => sciEditorRef.current?.insertPower(secondFn ? '3' : '2')}
+                    title={secondFn ? 'Sześcian (klikalny wykładnik 3)' : 'Kwadrat (klikalny wykładnik 2)'}
+                  >
+                    <span>□<sup style={{ color: '#38bdf8' }}>{secondFn ? '3' : '2'}</sup></span>
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('1/(' , 0)}>1/x</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('abs()', 1)}>|x|</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'cbrt()' : 'sqrt()', 1)}>
-                    {secondFn ? '∛x' : '√x'}
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => sciEditorRef.current?.insertPower()}
+                    title="Dowolna potęga z polem podstawy i wykładnika"
+                  >
+                    <span>□<sup style={{ color: '#38bdf8' }}>□</sup></span>
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('root(, )', 3)} title="Pierwiastek n-tego stopnia: root(n, x)">
-                    ⁿ√x
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => sciEditorRef.current?.insertFrac()}
+                    title="Ułamek zwykły a/b"
+                  >
+                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 0.85, fontSize: 9.5 }}>
+                      <span>□</span>
+                      <span style={{ width: 12, height: 1, background: '#38bdf8', margin: '1px 0' }} />
+                      <span>□</span>
+                    </span>
+                  </button>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => sciEditorRef.current?.insertRoot(secondFn ? '3' : undefined)}
+                    title={secondFn ? 'Pierwiastek 3. stopnia (kliknij 3, aby zmienić stopień)' : 'Pierwiastek kwadratowy √□'}
+                  >
+                    {secondFn ? <span><sup style={{ color: '#38bdf8' }}>3</sup>√□</span> : '√□'}
+                  </button>
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => sciEditorRef.current?.insertRoot('')}
+                    title="Pierwiastek n-tego stopnia (wpisz własne n i kliknij wnętrze)"
+                  >
+                    <span><sup style={{ color: '#38bdf8' }}>n</sup>√□</span>
                   </button>
 
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'asin()' : 'sin()', 1)}>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'asin()' : 'sin()', 1)}>
                     {secondFn ? 'asin' : 'sin'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'acos()' : 'cos()', 1)}>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'acos()' : 'cos()', 1)}>
                     {secondFn ? 'acos' : 'cos'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'atan()' : 'tan()', 1)}>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'atan()' : 'tan()', 1)}>
                     {secondFn ? 'atan' : 'tan'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'acot()' : 'cot()', 1)}>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'acot()' : 'cot()', 1)}>
                     {secondFn ? 'acot' : 'cot'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('^')}>xʸ</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => sciEditorRef.current?.insertAbs()} title="Wartość bezwzględna">
+                    |□|
+                  </button>
 
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'exp()' : 'ln()', 1)}>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'exp()' : 'ln()', 1)}>
                     {secondFn ? 'eˣ' : 'ln'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? '10^' : 'log()', secondFn ? 0 : 1)}>
-                    {secondFn ? '10ˣ' : 'log'}
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => {
+                    if (secondFn) {
+                      sciEditorRef.current?.insertText('10');
+                      sciEditorRef.current?.insertPower();
+                    } else {
+                      insertSciText('log()', 1);
+                    }
+                  }}>
+                    {secondFn ? '10□' : 'log'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'logb(, )' : 'log2()', secondFn ? 3 : 1)}>
-                    {secondFn ? 'logₐb' : 'log₂'}
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    style={sciKeyStyle('fn')}
+                    onClick={() => secondFn ? sciEditorRef.current?.insertLogBase() : insertSciText('log2()', 1)}
+                    title={secondFn ? 'Logarytm przy dowolnej podstawie logₐ(b)' : 'Logarytm o podstawie 2'}
+                  >
+                    {secondFn ? <span>log<sub style={{ color: '#38bdf8' }}>a</sub>b</span> : 'log₂'}
                   </button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('!')}>n!</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('mod(, )', 3)}>mod</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('!')}>n!</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('mod(, )', 3)}>mod</button>
 
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('(')}>(</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(')')}>)</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('nCr(, )', 3)}>nCr</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('nPr(, )', 3)}>nPr</button>
-                  <button style={sciKeyStyle('op')} onClick={() => insertSciText('/')}>÷</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('(')}>(</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(')')}>)</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('nCr(, )', 3)}>nCr</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('nPr(, )', 3)}>nPr</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('op')} onClick={() => insertSciText('÷')}>÷</button>
 
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('7')}>7</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('8')}>8</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('9')}>9</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('ans')}>Ans</button>
-                  <button style={sciKeyStyle('op')} onClick={() => insertSciText('*')}>×</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('7')}>7</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('8')}>8</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('9')}>9</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('ans')}>Ans</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('op')} onClick={() => insertSciText('×')}>×</button>
 
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('4')}>4</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('5')}>5</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('6')}>6</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText(', ')}>,</button>
-                  <button style={sciKeyStyle('op')} onClick={() => insertSciText('-')}>−</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('4')}>4</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('5')}>5</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('6')}>6</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(', ')}>,</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('op')} onClick={() => insertSciText('−')}>−</button>
 
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('1')}>1</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('2')}>2</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('3')}>3</button>
-                  <button style={sciKeyStyle('fn')} onClick={() => insertSciText('%')}>%</button>
-                  <button style={sciKeyStyle('op')} onClick={() => insertSciText('+')}>+</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('1')}>1</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('2')}>2</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('3')}>3</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText('%')}>%</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('op')} onClick={() => insertSciText('+')}>+</button>
 
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('00')}>00</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('0')}>0</button>
-                  <button style={sciKeyStyle('num')} onClick={() => insertSciText('.')}>.</button>
-                  <button style={{ ...sciKeyStyle('eq'), gridColumn: 'span 2' }} onClick={commitSciEval}>=</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('00')}>00</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('0')}>0</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('num')} onClick={() => insertSciText('.')}>.</button>
+                  <button onMouseDown={(e) => e.preventDefault()} style={{ ...sciKeyStyle('eq'), gridColumn: 'span 2' }} onClick={commitSciEval}>=</button>
                 </div>
               </>
             )}
 
-            {/* ---- ZAKŁADKA 2: SOLVER RÓWNAŃ KROK PO KROKU ---- */}
+            {/* ---- ZAKŁADKA 2: SOLVER RÓWNAŃ I UKŁADÓW (WIELU ZMIENNYCH + POTĘGI) ---- */}
             {sciTab === 'equations' && (
               <>
                 <div style={{ display: 'flex', gap: 6 }}>
@@ -1308,18 +1446,51 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
 
                 {eqMode === 'single' ? (
                   <>
-                    <input
-                      type="text"
-                      value={singleEqInput}
-                      onChange={(e) => setSingleEqInput(e.target.value)}
-                      placeholder="np. 2x^2 - 5x + 2 = 0"
-                      style={inputStyle}
+                    <MathFormulaEditor
+                      ref={eqEditorRef}
+                      initialExpression="2x^2 - 5x + 2 = 0"
+                      placeholder="np. 2x² - 5x + 2 = 0"
+                      compact
+                      onChange={handleEqEditorChange}
                     />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {[
+                        { label: 'x', action: () => eqEditorRef.current?.insertText('x') },
+                        { label: 'x²', action: () => eqEditorRef.current?.insertPower('2') },
+                        { label: '□ʸ', action: () => eqEditorRef.current?.insertPower() },
+                        { label: '√□', action: () => eqEditorRef.current?.insertRoot() },
+                        { label: 'ⁿ√□', action: () => eqEditorRef.current?.insertRoot('') },
+                        { label: 'a/b', action: () => eqEditorRef.current?.insertFrac() },
+                        { label: '=', action: () => eqEditorRef.current?.insertText(' = ') },
+                        { label: '◀', action: () => eqEditorRef.current?.moveCursor(-1) },
+                        { label: '▶', action: () => eqEditorRef.current?.moveCursor(1) },
+                        { label: '⌫', action: () => eqEditorRef.current?.backspace() },
+                      ].map((btn) => (
+                        <button
+                          key={btn.label}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={btn.action}
+                          style={{
+                            padding: '3px 7px',
+                            borderRadius: 6,
+                            border: '1px solid rgba(56,189,248,0.28)',
+                            background: 'rgba(56,189,248,0.1)',
+                            color: '#7dd3fc',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {btn.label}
+                        </button>
+                      ))}
+                    </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                       {['2x + 5 = 13', 'x^2 - 5x + 6 = 0', 'x^2 + 2x + 5 = 0', 'sin(x) = 0.5'].map((ex) => (
                         <button
                           key={ex}
-                          onClick={() => setSingleEqInput(ex)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => eqEditorRef.current?.setFromPlain(ex)}
                           style={{
                             padding: '3px 8px',
                             borderRadius: 6,
@@ -1371,36 +1542,192 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   </>
                 ) : (
                   <>
-                    {/* Układ 2 równań z ozdobną klamrą */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'rgba(2,6,23,0.55)', borderRadius: 12, padding: '10px 12px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                      <span style={{ fontSize: 46, lineHeight: 1, color: '#38bdf8', fontWeight: 300, userSelect: 'none' }}>{'{'}</span>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
-                          <input value={sysA1} onChange={(e) => setSysA1(e.target.value)} style={{ ...inputStyle, width: 52, textAlign: 'center', padding: '4px 6px' }} />
-                          <span>x +</span>
-                          <input value={sysB1} onChange={(e) => setSysB1(e.target.value)} style={{ ...inputStyle, width: 52, textAlign: 'center', padding: '4px 6px' }} />
-                          <span>y =</span>
-                          <input value={sysC1} onChange={(e) => setSysC1(e.target.value)} style={{ ...inputStyle, width: 56, textAlign: 'center', padding: '4px 6px' }} />
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
-                          <input value={sysA2} onChange={(e) => setSysA2(e.target.value)} style={{ ...inputStyle, width: 52, textAlign: 'center', padding: '4px 6px' }} />
-                          <span>x +</span>
-                          <input value={sysB2} onChange={(e) => setSysB2(e.target.value)} style={{ ...inputStyle, width: 52, textAlign: 'center', padding: '4px 6px' }} />
-                          <span>y =</span>
-                          <input value={sysC2} onChange={(e) => setSysC2(e.target.value)} style={{ ...inputStyle, width: 56, textAlign: 'center', padding: '4px 6px' }} />
-                        </div>
+                    {/* Dynamiczny edytor układu równań dla dowolnych niewiadomych (x, y, z, w...) i potęg */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'stretch',
+                        gap: 8,
+                        background: 'rgba(2,6,23,0.55)',
+                        borderRadius: 12,
+                        padding: '10px 10px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                      }}
+                    >
+                      {/* Skalująca się klamra układu równań */}
+                      <svg
+                        width="16"
+                        viewBox="0 0 16 100"
+                        preserveAspectRatio="none"
+                        style={{ width: 16, minHeight: 60, flexShrink: 0 }}
+                      >
+                        <path
+                          d="M14,2 C7,2 7,8 7,20 L7,42 C7,48 3,50 1,50 C3,50 7,52 7,58 L7,80 C7,92 7,98 14,98"
+                          fill="none"
+                          stroke="#38bdf8"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                        {systemEquations.map((eq, idx) => (
+                          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              ref={(el) => {
+                                sysInputRefs.current[idx] = el;
+                              }}
+                              type="text"
+                              value={eq}
+                              onFocus={() => setActiveSysIdx(idx)}
+                              onChange={(e) =>
+                                setSystemEquations((prev) =>
+                                  prev.map((row, rIdx) => (rIdx === idx ? e.target.value : row))
+                                )
+                              }
+                              placeholder={`Równanie ${idx + 1} (np. x + y + z = 6)`}
+                              style={{ ...inputStyle, padding: '6px 8px', fontSize: 12.5 }}
+                            />
+                            {systemEquations.length > 2 && (
+                              <button
+                                onClick={() => {
+                                  setSystemEquations((prev) => prev.filter((_, rIdx) => rIdx !== idx));
+                                  setActiveSysIdx(0);
+                                }}
+                                title="Usuń równanie"
+                                style={{
+                                  width: 26,
+                                  height: 28,
+                                  borderRadius: 7,
+                                  border: '1px solid rgba(248,113,113,0.25)',
+                                  background: 'rgba(248,113,113,0.1)',
+                                  color: '#fca5a5',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {systemEquations.length < 5 && (
+                          <button
+                            onClick={() => {
+                              setSystemEquations((prev) => [...prev, '']);
+                              setActiveSysIdx(systemEquations.length);
+                            }}
+                            style={{
+                              border: '1px dashed rgba(56,189,248,0.4)',
+                              background: 'rgba(56,189,248,0.06)',
+                              color: '#7dd3fc',
+                              borderRadius: 7,
+                              padding: '4px 8px',
+                              fontSize: 11,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <Plus size={13} /> Dodaj równanie (kolejna zmienna)
+                          </button>
+                        )}
                       </div>
                     </div>
 
+                    {/* Pasek szybkiego wstawiania zmiennych i potęg */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {['x', 'y', 'z', 'w', '²', '³', '^', '√(', '='].map((sym) => (
+                        <button
+                          key={sym}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => insertIntoSystemRow(sym)}
+                          style={{
+                            padding: '3px 8px',
+                            borderRadius: 6,
+                            border: '1px solid rgba(56,189,248,0.25)',
+                            background: 'rgba(56,189,248,0.09)',
+                            color: '#7dd3fc',
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {sym}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Przykładowe układy */}
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {[
+                        {
+                          label: '2 zmienne (x,y)',
+                          eqs: ['2x + y = 5', 'x - y = 1'],
+                        },
+                        {
+                          label: '3 zmienne (x,y,z)',
+                          eqs: ['x + y + z = 6', '2x - y + z = 3', 'x + 2y - z = 2'],
+                        },
+                        {
+                          label: 'Potęgi (x², y²)',
+                          eqs: ['x² + y² = 25', 'x - y = 1'],
+                        },
+                        {
+                          label: '3 zmienne z potęgami',
+                          eqs: ['x² + y² + z² = 14', 'x + y + z = 6', 'x - y = -1'],
+                        },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          onClick={() => {
+                            setSystemEquations(preset.eqs);
+                            setActiveSysIdx(0);
+                          }}
+                          style={{
+                            padding: '3px 7px',
+                            borderRadius: 6,
+                            border: '1px solid rgba(255,255,255,0.1)',
+                            background: 'rgba(255,255,255,0.05)',
+                            color: '#94a3b8',
+                            fontSize: 10.5,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
                     {systemSolution.error ? (
-                      <div style={{ color: '#f87171', fontSize: 12 }}>{systemSolution.error}</div>
+                      <div style={{ color: '#f87171', fontSize: 12, padding: 8, background: 'rgba(248,113,113,0.1)', borderRadius: 8 }}>
+                        {systemSolution.error}
+                      </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         <div style={{ background: 'rgba(56,189,248,0.14)', border: '1px solid rgba(56,189,248,0.35)', borderRadius: 10, padding: '8px 10px' }}>
-                          <div style={{ fontSize: 11, color: '#7dd3fc', fontWeight: 700 }}>{systemSolution.title}</div>
-                          <div style={{ fontSize: 15, fontWeight: 700, color: '#ffffff', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
-                            {systemSolution.answer}
+                          <div style={{ fontSize: 11, color: '#7dd3fc', fontWeight: 700, marginBottom: 3 }}>
+                            {systemSolution.title}
                           </div>
+                          {systemSolution.answers.map((ansLine, aIdx) => (
+                            <div
+                              key={aIdx}
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 700,
+                                color: '#ffffff',
+                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                marginTop: aIdx > 0 ? 3 : 0,
+                              }}
+                            >
+                              {ansLine}
+                            </div>
+                          ))}
                         </div>
                         {systemSolution.steps.map((st, idx) => (
                           <div key={idx} style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5, color: '#e2e8f0' }}>
@@ -1420,14 +1747,17 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8', whiteSpace: 'nowrap' }}>f(x) =</span>
-                  <input
-                    type="text"
-                    value={funcExpr}
-                    onChange={(e) => setFuncExpr(e.target.value)}
-                    placeholder="np. x^2 - 4"
-                    style={inputStyle}
-                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <MathFormulaEditor
+                      ref={funcEditorRef}
+                      initialExpression="x^2 - 4"
+                      placeholder="np. x² - 4"
+                      compact
+                      onChange={handleFuncEditorChange}
+                    />
+                  </div>
                   <button
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
                     style={{
                       padding: '6px 8px',
@@ -1444,11 +1774,45 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   </button>
                 </div>
 
+                {/* Wizualne klawisze wstawiania do f(x) */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {[
+                    { label: 'x', action: () => funcEditorRef.current?.insertText('x') },
+                    { label: 'x²', action: () => funcEditorRef.current?.insertPower('2') },
+                    { label: '□ʸ', action: () => funcEditorRef.current?.insertPower() },
+                    { label: '√□', action: () => funcEditorRef.current?.insertRoot() },
+                    { label: 'ⁿ√□', action: () => funcEditorRef.current?.insertRoot('') },
+                    { label: 'a/b', action: () => funcEditorRef.current?.insertFrac() },
+                    { label: '◀', action: () => funcEditorRef.current?.moveCursor(-1) },
+                    { label: '▶', action: () => funcEditorRef.current?.moveCursor(1) },
+                    { label: '⌫', action: () => funcEditorRef.current?.backspace() },
+                  ].map((btn) => (
+                    <button
+                      key={btn.label}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={btn.action}
+                      style={{
+                        padding: '3px 7px',
+                        borderRadius: 6,
+                        border: '1px solid rgba(56,189,248,0.28)',
+                        background: 'rgba(56,189,248,0.1)',
+                        color: '#7dd3fc',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {['x^2 - 4', 'sin(x)', 'x^3 - 3x', '0.5x + 1'].map((ex) => (
                     <button
                       key={ex}
-                      onClick={() => setFuncExpr(ex)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => funcEditorRef.current?.setFromPlain(ex)}
                       style={{
                         padding: '3px 8px',
                         borderRadius: 6,
@@ -1531,7 +1895,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                       cursor: 'pointer',
                     }}
                   >
-                    Wrysuj wykres na tablicy
+                    Wrysuj wykres na tablicy (jako jeden obiekt)
                   </button>
                 )}
               </>

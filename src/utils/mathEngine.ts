@@ -6,6 +6,8 @@ export interface EvalOptions {
   angleMode?: AngleMode;
   ans?: number;
   x?: number;
+  vars?: Record<string, number>;
+  splitImplicitVars?: boolean;
 }
 
 export interface EvalResult {
@@ -21,6 +23,15 @@ export interface EquationSolution {
   steps: string[];
   answer: string;
   roots: number[];
+  error?: string;
+}
+
+export interface SystemSolution {
+  title: string;
+  variables: string[];
+  steps: string[];
+  answers: string[];
+  solutions: Record<string, number>[];
   error?: string;
 }
 
@@ -176,6 +187,16 @@ function findRational(x: number, maxDenom: number): { p: number; q: number } | n
 
 function normalizeExprString(raw: string): string {
   return raw
+    .replace(/⁰/g, '^0')
+    .replace(/¹/g, '^1')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/⁴/g, '^4')
+    .replace(/⁵/g, '^5')
+    .replace(/⁶/g, '^6')
+    .replace(/⁷/g, '^7')
+    .replace(/⁸/g, '^8')
+    .replace(/⁹/g, '^9')
     .replace(/×|·/g, '*')
     .replace(/÷/g, '/')
     .replace(/−|–/g, '-')
@@ -189,7 +210,7 @@ function normalizeExprString(raw: string): string {
     .trim();
 }
 
-function tokenize(input: string): Token[] {
+function tokenize(input: string, splitImplicitVars = false): Token[] {
   const s = normalizeExprString(input);
   const tokens: Token[] = [];
   let i = 0;
@@ -231,7 +252,15 @@ function tokenize(input: string): Token[] {
       while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) {
         id += s[i++];
       }
-      tokens.push({ type: 'ident', value: id.toLowerCase() });
+      const lower = id.toLowerCase();
+      const reservedConsts = lower === 'pi' || lower === 'e' || lower === 'phi' || lower === 'ans';
+      if (splitImplicitVars && !isFunctionName(lower) && !reservedConsts && /^[a-z]+$/.test(lower) && lower.length > 1) {
+        for (const chVar of lower) {
+          tokens.push({ type: 'ident', value: chVar });
+        }
+      } else {
+        tokens.push({ type: 'ident', value: lower });
+      }
       continue;
     }
 
@@ -330,7 +359,7 @@ export function evaluateExpression(rawExpr: string, options: EvalOptions = {}): 
     if (!rawExpr.trim()) {
       return { value: 0, formatted: '0', fraction: '0', steps: [] };
     }
-    const tokens = tokenize(rawExpr);
+    const tokens = tokenize(rawExpr, Boolean(options.splitImplicitVars || options.vars));
     if (tokens.length === 0) {
       return { value: 0, formatted: '0', fraction: '0', steps: [] };
     }
@@ -557,6 +586,9 @@ export function evaluateExpression(rawExpr: string, options: EvalOptions = {}): 
         if (name === 'e') return Math.E;
         if (name === 'phi') return (1 + Math.sqrt(5)) / 2;
         if (name === 'ans') return ansVal;
+        if (options.vars && Object.prototype.hasOwnProperty.call(options.vars, name)) {
+          return options.vars[name];
+        }
         if (name === 'x') {
           if (xVal === undefined) throw new Error('Zmienna "x" jest dostępna w zakładce Równania i Funkcje');
           return xVal;
@@ -784,6 +816,459 @@ export function solveLinearSystem2x2(
     steps,
     answer: `x = ${xStr},   y = ${yStr}`,
     roots: [x, y],
+  };
+}
+
+const CANONICAL_VAR_ORDER = ['x', 'y', 'z', 'w', 't', 'u', 'v', 'a', 'b', 'c', 'm', 'n', 'p', 'q'];
+
+export function extractVariables(expressions: string[]): string[] {
+  const found = new Set<string>();
+  const reserved = new Set(['pi', 'e', 'phi', 'ans']);
+  for (const expr of expressions) {
+    if (!expr.trim()) continue;
+    try {
+      const tokens = tokenize(expr, true);
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (tok.type === 'ident') {
+          const nextIsParen = tokens[i + 1]?.type === 'lparen';
+          if (!nextIsParen && !isFunctionName(tok.value) && !reserved.has(tok.value)) {
+            found.add(tok.value);
+          }
+        }
+      }
+    } catch {
+      // ignoruj błędną składnię podczas ekstrakcji zmiennych
+    }
+  }
+  return Array.from(found).sort((a, b) => {
+    const ia = CANONICAL_VAR_ORDER.indexOf(a);
+    const ib = CANONICAL_VAR_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+}
+
+function solveLinearDense(A: number[][], b: number[]): { status: 'unique' | 'inconsistent' | 'indeterminate'; x: number[] } {
+  const n = A.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+
+  for (let col = 0; col < n; col++) {
+    let pivotRow = col;
+    let maxAbs = Math.abs(M[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(M[r][col]) > maxAbs) {
+        maxAbs = Math.abs(M[r][col]);
+        pivotRow = r;
+      }
+    }
+    if (maxAbs < 1e-10) {
+      // Sprawdź sprzeczność w pozostałych wierszach
+      for (let r = col; r < n; r++) {
+        const rowZero = M[r].slice(0, n).every((v) => Math.abs(v) < 1e-9);
+        if (rowZero && Math.abs(M[r][n]) > 1e-7) {
+          return { status: 'inconsistent', x: [] };
+        }
+      }
+      return { status: 'indeterminate', x: [] };
+    }
+    if (pivotRow !== col) {
+      const tmp = M[col];
+      M[col] = M[pivotRow];
+      M[pivotRow] = tmp;
+    }
+    const pivot = M[col][col];
+    for (let r = col + 1; r < n; r++) {
+      const factor = M[r][col] / pivot;
+      if (Math.abs(factor) < 1e-14) continue;
+      for (let c = col; c <= n; c++) {
+        M[r][c] -= factor * M[col][c];
+      }
+    }
+  }
+
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = M[i][n];
+    for (let j = i + 1; j < n; j++) {
+      sum -= M[i][j] * x[j];
+    }
+    if (Math.abs(M[i][i]) < 1e-10) {
+      return Math.abs(sum) > 1e-7
+        ? { status: 'inconsistent', x: [] }
+        : { status: 'indeterminate', x: [] };
+    }
+    x[i] = sum / M[i][i];
+  }
+  return { status: 'unique', x };
+}
+
+function formatVarAssignment(varName: string, val: number): string {
+  const cleaned = Math.abs(val) < 1e-10 ? 0 : Math.abs(val - Math.round(val)) < 1e-8 ? Math.round(val) : val;
+  const frac = decimalToFraction(cleaned);
+  const decStr = formatNumber(cleaned);
+  if (frac && frac !== decStr) {
+    return `${varName} = ${frac} ≈ ${decStr}`;
+  }
+  return `${varName} = ${decStr}`;
+}
+
+/**
+ * Uniwersalny solver układów równań dla dowolnej liczby niewiadomych (x, y, z, w, ...)
+ * obsługujący zarówno układy liniowe (eliminacja Gaussa), jak i nieliniowe z potęgami (Newton-Raphson).
+ */
+export function solveEquationSystem(
+  rawEquations: string[],
+  angleMode: AngleMode = 'DEG'
+): SystemSolution {
+  const eqs = rawEquations.map((e) => e.trim()).filter(Boolean);
+  if (eqs.length < 2) {
+    return {
+      title: 'Układ równań',
+      variables: [],
+      steps: [],
+      answers: [],
+      solutions: [],
+      error: 'Wpisz co najmniej 2 równania',
+    };
+  }
+
+  const diffExprs: string[] = [];
+  for (const eq of eqs) {
+    const parts = eq.split('=');
+    if (parts.length > 2) {
+      return {
+        title: 'Układ równań',
+        variables: [],
+        steps: [],
+        answers: [],
+        solutions: [],
+        error: `Równanie "${eq}" zawiera więcej niż jeden znak "="`,
+      };
+    }
+    const lhs = parts[0].trim();
+    const rhs = parts.length === 2 ? parts[1].trim() : '0';
+    if (!lhs || !rhs) {
+      return {
+        title: 'Układ równań',
+        variables: [],
+        steps: [],
+        answers: [],
+        solutions: [],
+        error: `Uzupełnij obie strony równania "${eq}"`,
+      };
+    }
+    diffExprs.push(`(${lhs}) - (${rhs})`);
+  }
+
+  const vars = extractVariables(diffExprs);
+  if (vars.length === 0) {
+    return {
+      title: 'Układ równań',
+      variables: [],
+      steps: [],
+      answers: [],
+      solutions: [],
+      error: 'Nie wykryto żadnej zmiennej (użyj np. x, y, z, w)',
+    };
+  }
+
+  const evalVec = (v: number[]): number[] => {
+    const map: Record<string, number> = {};
+    for (let j = 0; j < vars.length; j++) map[vars[j]] = v[j];
+    return diffExprs.map((expr) =>
+      evaluateExpression(expr, { angleMode, vars: map, splitImplicitVars: true }).value
+    );
+  };
+
+  const n = vars.length;
+  const m = diffExprs.length;
+
+  // Test błędu składniowego przed analizą
+  const testPoint = new Array(n).fill(1.2345);
+  const probeMap: Record<string, number> = {};
+  vars.forEach((vr, idx) => { probeMap[vr] = testPoint[idx]; });
+  for (const expr of diffExprs) {
+    const r = evaluateExpression(expr, { angleMode, vars: probeMap, splitImplicitVars: true });
+    if (r.error && r.error.includes('Nieznany')) {
+      return { title: 'Układ równań', variables: vars, steps: [], answers: [], solutions: [], error: r.error };
+    }
+  }
+
+  // Test liniowości układu: F(v) ≈ A*v - b
+  const zeros = new Array(n).fill(0);
+  const f0 = evalVec(zeros);
+  let isLinear = f0.every((val) => Number.isFinite(val));
+  const A: number[][] = Array.from({ length: m }, () => new Array(n).fill(0));
+  const b: number[] = f0.map((val) => -val);
+
+  if (isLinear) {
+    for (let j = 0; j < n; j++) {
+      const ej = new Array(n).fill(0);
+      ej[j] = 1;
+      const fej = evalVec(ej);
+      if (fej.some((val) => !Number.isFinite(val))) {
+        isLinear = false;
+        break;
+      }
+      for (let i = 0; i < m; i++) {
+        A[i][j] = fej[i] - f0[i];
+      }
+    }
+  }
+
+  if (isLinear) {
+    const checkSeeds = [
+      vars.map((_, j) => 1.3 + j * 0.41),
+      vars.map((_, j) => -0.7 - j * 0.63),
+      vars.map((_, j) => (j % 2 === 0 ? 2.1 : -1.5) + j * 0.25),
+    ];
+    for (const vec of checkSeeds) {
+      const fVec = evalVec(vec);
+      for (let i = 0; i < m; i++) {
+        let linVal = f0[i];
+        for (let j = 0; j < n; j++) linVal += A[i][j] * vec[j];
+        if (!Number.isFinite(fVec[i]) || Math.abs(fVec[i] - linVal) > 1e-6) {
+          isLinear = false;
+          break;
+        }
+      }
+      if (!isLinear) break;
+    }
+  }
+
+  if (m !== n) {
+    return {
+      title: `Układ równań (${m} równania, ${n} niewiadome)`,
+      variables: vars,
+      steps: [
+        `Wykryte zmienne (${n}): ${vars.join(', ')}`,
+        `Liczba równań (${m}) różni się od liczby niewiadomych (${n}).`,
+      ],
+      answers: [],
+      solutions: [],
+      error: `Dla jednoznacznego rozwiązania liczba równań (${m}) powinna być równa liczbie niewiadomych (${n}: ${vars.join(', ')}).`,
+    };
+  }
+
+  const steps: string[] = [
+    `Wykryte niewiadome (${n}): ${vars.join(', ')}`,
+    ...eqs.map((e, i) => `Równanie ${i + 1}: ${e}`),
+  ];
+
+  // Przypadek A: Układ liniowy (eliminacja Gaussa)
+  if (isLinear) {
+    steps.push('Rozpoznano układ równań liniowych — zastosowano metodę eliminacji Gaussa.');
+    const res = solveLinearDense(A, b);
+    if (res.status === 'inconsistent') {
+      steps.push('W trakcie eliminacji uzyskano równanie sprzeczne (0 = stała ≠ 0).');
+      return {
+        title: `Układ liniowy (${n} niewiadome) — sprzeczny`,
+        variables: vars,
+        steps,
+        answers: ['Brak rozwiązań (układ sprzeczny)'],
+        solutions: [],
+      };
+    }
+    if (res.status === 'indeterminate') {
+      steps.push('Wyznacznik układu wynosi 0 przy zerowych kolumnach wyrazów wolnych — układ nieoznaczony.');
+      return {
+        title: `Układ liniowy (${n} niewiadome) — nieoznaczony`,
+        variables: vars,
+        steps,
+        answers: ['Nieskończenie wiele rozwiązań (układ nieoznaczony)'],
+        solutions: [],
+      };
+    }
+
+    const solObj: Record<string, number> = {};
+    const formattedParts: string[] = [];
+    for (let j = 0; j < n; j++) {
+      const cleaned = Math.abs(res.x[j]) < 1e-10 ? 0 : res.x[j];
+      solObj[vars[j]] = cleaned;
+      const assign = formatVarAssignment(vars[j], cleaned);
+      formattedParts.push(assign);
+      steps.push(`Wyznaczono: ${assign}`);
+    }
+    return {
+      title: `Układ liniowy (${vars.join(', ')})`,
+      variables: vars,
+      steps,
+      answers: [formattedParts.join('   |   ')],
+      solutions: [solObj],
+    };
+  }
+
+  // Przypadek B: Układ nieliniowy (potęgi, iloczyny zmiennych, pierwiastki itp.) -> Newton-Raphson z wieloma startami
+  steps.push('Rozpoznano układ nieliniowy (z potęgami lub nieliniowymi wyrazami) — uruchomiono numeryczną metodę Newtona-Raphsona.');
+
+  const seeds: number[][] = [];
+  seeds.push(new Array(n).fill(0));
+  seeds.push(new Array(n).fill(1));
+  seeds.push(new Array(n).fill(-1));
+  if (n === 2) {
+    const grid2 = [-4.5, -2.5, -1, 0.2, 1.5, 3.2, 5];
+    for (const a of grid2) {
+      for (const b2 of grid2) {
+        seeds.push([a, b2]);
+      }
+    }
+  } else if (n === 3) {
+    const grid3 = [-3.2, -0.7, 1.4, 3.8];
+    for (const a of grid3) {
+      for (const b2 of grid3) {
+        for (const c of grid3) {
+          seeds.push([a, b2, c]);
+        }
+      }
+    }
+    seeds.push([1, 2, 3], [2, 1, 3], [-1, 2, 3], [1, -2, 3], [-2, -1, 3]);
+  } else {
+    const primes = [2.1, 3.3, 5.7, 7.1, 11.3, 13.7];
+    for (let sIdx = 0; sIdx < 96; sIdx++) {
+      const vec: number[] = [];
+      for (let j = 0; j < n; j++) {
+        const angle = (sIdx + 1) * primes[j % primes.length];
+        vec.push(4.5 * Math.sin(angle));
+      }
+      seeds.push(vec);
+    }
+  }
+
+  const foundVectors: number[][] = [];
+  const h = 1e-6;
+
+  for (const seed of seeds) {
+    let v = [...seed];
+    let converged = false;
+
+    for (let iter = 0; iter < 45; iter++) {
+      const fv = evalVec(v);
+      if (fv.some((val) => !Number.isFinite(val))) break;
+      const normInf = Math.max(...fv.map((val) => Math.abs(val)));
+      if (normInf < 1e-9) {
+        converged = true;
+        break;
+      }
+      const norm2 = fv.reduce((acc, val) => acc + val * val, 0);
+
+      // Numeryczny Jacobian różnicami centralnymi
+      const J: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+      let jacOk = true;
+      for (let j = 0; j < n; j++) {
+        const vp = [...v];
+        const vm = [...v];
+        vp[j] += h;
+        vm[j] -= h;
+        const fp = evalVec(vp);
+        const fm = evalVec(vm);
+        for (let i = 0; i < n; i++) {
+          if (!Number.isFinite(fp[i]) || !Number.isFinite(fm[i])) {
+            jacOk = false;
+            break;
+          }
+          J[i][j] = (fp[i] - fm[i]) / (2 * h);
+        }
+        if (!jacOk) break;
+      }
+      if (!jacOk) break;
+
+      const negF = fv.map((val) => -val);
+      let stepRes = solveLinearDense(J, negF);
+      if (stepRes.status !== 'unique') {
+        // Lekka regularyzacja Levenberga-Marquardta przy osobliwym Jacobianie
+        const regJ = J.map((row, ri) => row.map((val, ci) => (ri === ci ? val + 1e-5 : val)));
+        stepRes = solveLinearDense(regJ, negF);
+        if (stepRes.status !== 'unique') break;
+      }
+
+      // Line search (tłumienie kroku)
+      let alpha = 1.0;
+      let accepted = false;
+      for (let ls = 0; ls < 8; ls++) {
+        const cand = v.map((val, j) => val + alpha * stepRes.x[j]);
+        const fCand = evalVec(cand);
+        if (fCand.every((val) => Number.isFinite(val))) {
+          const candNorm2 = fCand.reduce((acc, val) => acc + val * val, 0);
+          if (candNorm2 < norm2 || alpha < 0.02) {
+            v = cand;
+            accepted = true;
+            break;
+          }
+        }
+        alpha *= 0.5;
+      }
+      if (!accepted) break;
+      if (Math.max(...stepRes.x.map((d) => Math.abs(d))) * alpha < 1e-10) {
+        const check = evalVec(v);
+        if (check.every((val) => Number.isFinite(val)) && Math.max(...check.map(Math.abs)) < 1e-6) {
+          converged = true;
+        }
+        break;
+      }
+    }
+
+    if (converged) {
+      const fCheck = evalVec(v);
+      const maxRes = Math.max(...fCheck.map((val) => (Number.isFinite(val) ? Math.abs(val) : Infinity)));
+      if (maxRes < 1e-5 && v.every((val) => Number.isFinite(val) && Math.abs(val) < 1e6)) {
+        const cleanedVec = v.map((val) =>
+          Math.abs(val) < 1e-9 ? 0 : Math.abs(val - Math.round(val)) < 1e-7 ? Math.round(val) : val
+        );
+        const isDup = foundVectors.some((existing) => {
+          const dist = Math.hypot(...existing.map((ev, j) => ev - cleanedVec[j]));
+          return dist < 1e-3;
+        });
+        if (!isDup) {
+          foundVectors.push(cleanedVec);
+          if (foundVectors.length >= 8) break;
+        }
+      }
+    }
+  }
+
+  if (foundVectors.length === 0) {
+    steps.push('Nie udało się znaleźć rzeczywistego rozwiązania spełniającego wszystkie równania jednocześnie.');
+    return {
+      title: `Układ nieliniowy (${vars.join(', ')})`,
+      variables: vars,
+      steps,
+      answers: ['Brak znalezionych rozwiązań rzeczywistych'],
+      solutions: [],
+    };
+  }
+
+  foundVectors.sort((u, w) => {
+    for (let i = 0; i < n; i++) {
+      if (Math.abs(u[i] - w[i]) > 1e-4) return u[i] - w[i];
+    }
+    return 0;
+  });
+
+  const solutions: Record<string, number>[] = [];
+  const answers: string[] = [];
+
+  foundVectors.forEach((vec, idx) => {
+    const obj: Record<string, number> = {};
+    const parts: string[] = [];
+    for (let j = 0; j < n; j++) {
+      obj[vars[j]] = vec[j];
+      parts.push(formatVarAssignment(vars[j], vec[j]));
+    }
+    solutions.push(obj);
+    const ansLine = parts.join('   |   ');
+    answers.push(ansLine);
+    steps.push(`Rozwiązanie #${idx + 1} (zweryfikowane numerycznie): ${ansLine}`);
+  });
+
+  return {
+    title: `Układ nieliniowy (${vars.join(', ')}) — znaleziono ${foundVectors.length} rozw.`,
+    variables: vars,
+    steps,
+    answers,
+    solutions,
   };
 }
 

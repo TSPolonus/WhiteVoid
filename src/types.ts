@@ -25,7 +25,8 @@ export type ShapeType =
   | 'angle_arc'
   | 'parabola'
   | 'cube_3d'
-  | 'cylinder_3d';
+  | 'cylinder_3d'
+  | 'function_graph';
 
 export type EraserMode = 'stroke' | 'brush';
 
@@ -61,6 +62,9 @@ export interface ShapeElement {
   points?: Point[];
   sides?: number;
   rotation?: number;
+  graphSegments?: Point[][];
+  graphLabel?: string;
+  graphCurveColor?: string;
   timestamp: number;
   userId?: string;
 }

@@ -154,6 +154,7 @@ export const App: React.FC = () => {
   const initialScale = useRef<number>(1);
   const isSpacePressed = useRef<boolean>(false);
   const isRightClickPanning = useRef<boolean>(false);
+  const autoReturnToPenFromSelectRef = useRef<boolean>(false);
   const twoFingerDownTime = useRef<number>(0);
   const twoFingerStartPos = useRef<{ p1: Point; p2: Point } | null>(null);
   const twoFingerMoved = useRef<boolean>(false);
@@ -1242,7 +1243,20 @@ export const App: React.FC = () => {
 
       // Check hit on existing elements
       const hit = liveElements.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
-      if (hit && (selectedElementIds.includes(hit.id) || selectedElementIds.length === 0)) {
+      if (autoReturnToPenFromSelectRef.current && !(hit && selectedElementIds.includes(hit.id))) {
+        // Po wklejeniu obrazka kliknięcie obok odznacza go i wraca na pędzel
+        autoReturnToPenFromSelectRef.current = false;
+        setSelectedElementIds([]);
+        setActiveResizeHandle(null);
+        setIsMarqueeSelecting(false);
+        setMarqueeBox(null);
+        setCurrentTool('pen');
+        setIsDrawing(true);
+        setCurrentStroke([worldPos]);
+        return;
+      }
+
+      if (hit) {
         // Oblicz nową listę zaznaczonych ID lokalnie — NIE czekaj na setState (React batch!)
         const newSelectedIds = selectedElementIds.includes(hit.id) ? selectedElementIds : [hit.id];
         if (!selectedElementIds.includes(hit.id)) {
@@ -1267,15 +1281,11 @@ export const App: React.FC = () => {
           .filter((item) => newSelectedIds.includes(item.id))
           .map((el) => JSON.parse(JSON.stringify(el)));
       } else {
-        // Kliknięto obok obrazka (na puste pole lub inny obiekt) -> odznacz i natychmiast przeskocz na pędzel!
+        // Kliknięcie w puste pole w trybie Zaznaczanie odznacza i zaczyna zaznaczenie ramką (pozostaje na Zaznaczaniu)
         setSelectedElementIds([]);
         setActiveResizeHandle(null);
-        setIsMarqueeSelecting(false);
-        setMarqueeBox(null);
-        setCurrentTool('pen');
-        // Natychmiast rozpocznij rysowanie pędzlem
-        setIsDrawing(true);
-        setCurrentStroke([worldPos]);
+        setIsMarqueeSelecting(true);
+        setMarqueeBox({ start: worldPos, current: worldPos });
       }
       return;
     }
@@ -2523,6 +2533,7 @@ export const App: React.FC = () => {
       // 2. Dodaj element do tablicy lokalnie
       pushToHistory([...elementsRef.current.filter((e) => e.id !== imgElement.id), imgElement]);
       setSelectedElementIds([imgElement.id]);
+      autoReturnToPenFromSelectRef.current = true;
       setCurrentTool('select');
 
       // 3. Upewnij się, że połączenie WebRTC jest aktywne i natychmiast rozgłoś do lobby (jeśli w lobby)
@@ -2651,54 +2662,51 @@ export const App: React.FC = () => {
       ? '#475569'
       : '#cbd5e1';
 
-    const gridShape: ShapeElement = {
+    // Znormalizowane współrzędne [0..1] wykresu w obrębie jednego obiektu z układem współrzędnych
+    const normSegments: Point[][] = [];
+    let currentSeg: Point[] = [];
+    for (const pt of samples) {
+      if (!Number.isFinite(pt.y) || Math.abs(pt.y) > yLimit * 1.35) {
+        if (currentSeg.length >= 2) normSegments.push(currentSeg);
+        currentSeg = [];
+        continue;
+      }
+      const nx = (pt.x - xMin) / (xMax - xMin);
+      const ny = 1 - (pt.y + yLimit) / (2 * yLimit);
+      currentSeg.push({ x: nx, y: ny });
+    }
+    if (currentSeg.length >= 2) normSegments.push(currentSeg);
+
+    const graphShape: ShapeElement = {
       id: 'shape_' + Math.random().toString(36).substring(2, 9),
       type: 'shape',
-      shapeType: 'coordinate_grid',
+      shapeType: 'function_graph',
       x: x0,
       y: y0,
       width: size,
       height: size,
       color: gridColor,
       strokeWidth: Math.max(1.5, 2 / transform.scale),
+      graphSegments: normSegments,
+      graphLabel: `f(x) = ${label}`,
+      graphCurveColor: '#2563eb',
       timestamp: Date.now(),
       userId: networkManagerRef.current?.getUserId(),
     };
 
-    const segments: Point[][] = [];
-    let currentSeg: Point[] = [];
-    for (const pt of samples) {
-      if (!Number.isFinite(pt.y) || Math.abs(pt.y) > yLimit * 1.35) {
-        if (currentSeg.length >= 2) segments.push(currentSeg);
-        currentSeg = [];
-        continue;
-      }
-      const wx = x0 + ((pt.x - xMin) / (xMax - xMin)) * size;
-      const wy = y0 + size - ((pt.y + yLimit) / (2 * yLimit)) * size;
-      currentSeg.push({ x: wx, y: wy });
-    }
-    if (currentSeg.length >= 2) segments.push(currentSeg);
-
-    const curveStrokes: StrokeElement[] = segments.map((pts) => ({
-      id: 'stroke_' + Math.random().toString(36).substring(2, 9),
-      type: 'stroke',
-      tool: 'pen',
-      points: pts,
-      color: '#2563eb',
-      size: Math.max(2, 3 / transform.scale),
-      opacity: 1,
-      timestamp: Date.now(),
-      userId: networkManagerRef.current?.getUserId(),
-    }));
-
-    const added: CanvasElement[] = [gridShape, ...curveStrokes];
-    pushUndoAction({ type: 'add', elements: added });
-    pushToHistory([...elementsRef.current, ...added]);
+    registerMyCreatedElement(graphShape);
+    pushUndoAction({ type: 'add', elements: [graphShape] });
+    pushToHistory([...elementsRef.current, graphShape]);
     if (isInLobby) {
-      added.forEach((el) => {
-        networkManagerRef.current?.broadcast({ type: 'element_add', element: el });
-      });
+      networkManagerRef.current?.broadcast({ type: 'element_add', element: graphShape });
     }
+
+    // Zamknij kalkulator, przełącz na Zaznaczanie i zaznacz wykres z układem jako jeden obiekt
+    setIsCalculatorOpen(false);
+    autoReturnToPenFromSelectRef.current = false;
+    setCurrentTool('select');
+    setActiveResizeHandle(null);
+    setSelectedElementIds([graphShape.id]);
     showToastRef.current(`📈 Wrysowano wykres f(x) = ${label}`);
   };
 
@@ -2836,6 +2844,7 @@ export const App: React.FC = () => {
         selectedCount={currentTool === 'select' ? selectedElementIds.length : 0}
         isTouchDevice={isTouchDevice}
         onToolChange={(tool) => {
+          autoReturnToPenFromSelectRef.current = false;
           if (snappedShape) finalizeCurrentSnappedShape();
           if (tool !== 'select') {
             setSelectedElementIds([]);
