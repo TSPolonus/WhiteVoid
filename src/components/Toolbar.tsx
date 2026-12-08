@@ -39,6 +39,7 @@ import {
   ArrowUp,
   ArrowDown,
   Plus,
+  Calculator,
 } from 'lucide-react';
 import type { Tool, ShapeType, BoardSettings, ToolSettings, CanvasElement } from '../types';
 
@@ -78,6 +79,8 @@ interface ToolbarProps {
   onSendToBack: () => void;
   onUpdateCircleRadius?: (radius: number) => void;
   onUpdateSelectedColor?: (color: string) => void;
+  isCalculatorOpen?: boolean;
+  onToggleCalculator?: () => void;
   isInLobby: boolean;
   isHost?: boolean;
   onHostForceRefresh?: () => void;
@@ -133,6 +136,79 @@ const PolygonIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
   </svg>
 );
 
+const Axes2DIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="2" y1="12" x2="22" y2="12" />
+    <line x1="12" y1="22" x2="12" y2="2" />
+    <polyline points="19 9 22 12 19 15" />
+    <polyline points="9 5 12 2 15 5" />
+    <line x1="7" y1="10.5" x2="7" y2="13.5" />
+    <line x1="17" y1="10.5" x2="17" y2="13.5" />
+    <line x1="10.5" y1="17" x2="13.5" y2="17" />
+  </svg>
+);
+
+const CoordGridIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 7h18M3 17h18M7 3v18M17 3v18" strokeWidth="1" opacity="0.45" />
+    <line x1="2" y1="12" x2="22" y2="12" strokeWidth="2" />
+    <line x1="12" y1="22" x2="12" y2="2" strokeWidth="2" />
+    <polyline points="19 9 22 12 19 15" strokeWidth="2" />
+    <polyline points="9 5 12 2 15 5" strokeWidth="2" />
+  </svg>
+);
+
+const NumberLineIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <line x1="2" y1="12" x2="22" y2="12" />
+    <polyline points="19 9 22 12 19 15" />
+    <line x1="5" y1="9" x2="5" y2="15" />
+    <line x1="12" y1="8" x2="12" y2="16" />
+    <line x1="16" y1="9.5" x2="16" y2="14.5" />
+  </svg>
+);
+
+const CurlyBraceIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M16 3c-2.5 0-3.5 1-3.5 3.5v3c0 1.5-1.5 2.5-3.5 2.5 2 0 3.5 1 3.5 2.5v3c0 2.5 1 3.5 3.5 3.5" />
+  </svg>
+);
+
+const RightTriangleIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <polygon points="4 3 4 20 21 20" />
+    <polyline points="4 14 10 14 10 20" />
+  </svg>
+);
+
+const AngleArcIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="18 4 4 19 21 19" />
+    <path d="M10.5 12a9 9 0 0 1 2.5 7" />
+  </svg>
+);
+
+const ParabolaIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 4 Q 12 34 20 4" />
+  </svg>
+);
+
+const Cube3DIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="4" y="8" width="12" height="12" />
+    <polyline points="4 8 9 3 21 3 16 8" />
+    <polyline points="21 3 21 15 16 20" />
+  </svg>
+);
+
+const Cylinder3DIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <ellipse cx="12" cy="6" rx="7" ry="3" />
+    <path d="M5 6v12c0 1.66 3.13 3 7 3s7-1.34 7-3V6" />
+  </svg>
+);
+
 const getPolygonName = (sides: number): string => {
   switch (sides) {
     case 3:
@@ -178,6 +254,24 @@ const getShapePolishName = (shapeType: ShapeType): string => {
       return 'Strzałka';
     case 'double_arrow':
       return 'Strzałka 2x';
+    case 'axes_2d':
+      return 'Układ 2D';
+    case 'coordinate_grid':
+      return 'Układ 2D z siatką';
+    case 'number_line':
+      return 'Oś liczbowa';
+    case 'curly_brace':
+      return 'Klamra {';
+    case 'right_triangle':
+      return 'Trójkąt prostokątny';
+    case 'angle_arc':
+      return 'Kąt';
+    case 'parabola':
+      return 'Parabola';
+    case 'cube_3d':
+      return 'Sześcian 3D';
+    case 'cylinder_3d':
+      return 'Walec 3D';
     default:
       return 'Kształt';
   }
@@ -199,6 +293,45 @@ const SHAPES_LIST: { type: ShapeType; label: string; icon: React.ReactNode }[] =
   { type: 'arrow', label: 'Strzałka', icon: <MoveRight size={17} /> },
   { type: 'double_arrow', label: 'Strzałka obustronna', icon: <ArrowLeftRight size={17} /> },
 ];
+
+const MATH_SHAPES_LIST: { type: ShapeType; label: string; icon: React.ReactNode }[] = [
+  { type: 'axes_2d', label: 'Układ współrzędnych 2D', icon: <Axes2DIcon size={17} /> },
+  { type: 'coordinate_grid', label: 'Układ współrzędnych 2D z siatką', icon: <CoordGridIcon size={17} /> },
+  { type: 'number_line', label: 'Oś liczbowa', icon: <NumberLineIcon size={17} /> },
+  { type: 'curly_brace', label: 'Klamra do układów równań {', icon: <CurlyBraceIcon size={17} /> },
+  { type: 'right_triangle', label: 'Trójkąt prostokątny (90°)', icon: <RightTriangleIcon size={17} /> },
+  { type: 'angle_arc', label: 'Kąt z łukiem', icon: <AngleArcIcon size={17} /> },
+  { type: 'parabola', label: 'Parabola', icon: <ParabolaIcon size={17} /> },
+  { type: 'cube_3d', label: 'Sześcian / Prostopadłościan 3D', icon: <Cube3DIcon size={17} /> },
+  { type: 'cylinder_3d', label: 'Walec 3D', icon: <Cylinder3DIcon size={17} /> },
+];
+
+const renderShapeIcon = (shape: ShapeType, size = 18): React.ReactNode => {
+  switch (shape) {
+    case 'rectangle': return <Square size={size} />;
+    case 'circle': return <Circle size={size} />;
+    case 'triangle': return <Triangle size={size} />;
+    case 'diamond': return <Diamond size={size} />;
+    case 'polygon': return <PolygonIcon size={size} />;
+    case 'star': return <Star size={size} />;
+    case 'hexagon': return <Hexagon size={size} />;
+    case 'heart': return <Heart size={size} />;
+    case 'speech_bubble': return <MessageSquare size={size} />;
+    case 'line': return <Minus size={size} />;
+    case 'arrow': return <MoveRight size={size} />;
+    case 'double_arrow': return <ArrowLeftRight size={size} />;
+    case 'axes_2d': return <Axes2DIcon size={size} />;
+    case 'coordinate_grid': return <CoordGridIcon size={size} />;
+    case 'number_line': return <NumberLineIcon size={size} />;
+    case 'curly_brace': return <CurlyBraceIcon size={size} />;
+    case 'right_triangle': return <RightTriangleIcon size={size} />;
+    case 'angle_arc': return <AngleArcIcon size={size} />;
+    case 'parabola': return <ParabolaIcon size={size} />;
+    case 'cube_3d': return <Cube3DIcon size={size} />;
+    case 'cylinder_3d': return <Cylinder3DIcon size={size} />;
+    default: return <Square size={size} />;
+  }
+};
 
 export const Toolbar: React.FC<ToolbarProps> = ({
   currentTool,
@@ -236,6 +369,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onSendToBack,
   onUpdateCircleRadius,
   onUpdateSelectedColor,
+  isCalculatorOpen,
+  onToggleCalculator,
   isInLobby,
   isHost,
   onHostForceRefresh,
@@ -1024,8 +1159,28 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5)',
             }}
           >
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+              Kształty podstawowe
+            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
               {SHAPES_LIST.map((s) => (
+                <button
+                  key={s.type}
+                  className={`glass-btn ${currentShape === s.type ? 'active' : ''}`}
+                  onClick={() => onShapeChange(s.type)}
+                  title={s.label}
+                  style={{ width: 34, height: 34 }}
+                >
+                  {s.icon}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 10, fontWeight: 700, color: '#38bdf8', letterSpacing: '0.04em', textTransform: 'uppercase', marginTop: 2 }}>
+              Matematyczne
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
+              {MATH_SHAPES_LIST.map((s) => (
                 <button
                   key={s.type}
                   className={`glass-btn ${currentShape === s.type ? 'active' : ''}`}
@@ -1252,21 +1407,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <button
             className={`glass-btn ${currentTool === 'shape' ? 'active' : ''}`}
             onClick={() => handleToolClick('shape')}
-            title="Kształty"
+            title="Kształty i symbole matematyczne"
             style={{ width: 38, height: 38 }}
           >
-            {currentShape === 'rectangle' && <Square size={18} />}
-            {currentShape === 'circle' && <Circle size={18} />}
-            {currentShape === 'triangle' && <Triangle size={18} />}
-            {currentShape === 'diamond' && <Diamond size={18} />}
-            {currentShape === 'polygon' && <PolygonIcon size={18} />}
-            {currentShape === 'star' && <Star size={18} />}
-            {currentShape === 'hexagon' && <Hexagon size={18} />}
-            {currentShape === 'heart' && <Heart size={18} />}
-            {currentShape === 'speech_bubble' && <MessageSquare size={18} />}
-            {currentShape === 'line' && <Minus size={18} />}
-            {currentShape === 'arrow' && <MoveRight size={18} />}
-            {currentShape === 'double_arrow' && <ArrowLeftRight size={18} />}
+            {renderShapeIcon(currentShape, 18)}
           </button>
 
           {/* Wstawianie zdjęcia — rozdzielony label i input z id dla 100% kompatybilności z Huawei, Android i iOS */}
@@ -1322,6 +1466,21 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           >
             <Wand2 size={18} />
           </button>
+
+          {onToggleCalculator && (
+            <button
+              className={`glass-btn ${isCalculatorOpen ? 'active' : ''}`}
+              onClick={onToggleCalculator}
+              title="Kalkulator (Prosty i Naukowy)"
+              style={{
+                width: 38,
+                height: 38,
+                color: isCalculatorOpen ? '#38bdf8' : undefined,
+              }}
+            >
+              <Calculator size={18} />
+            </button>
+          )}
 
           <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
 

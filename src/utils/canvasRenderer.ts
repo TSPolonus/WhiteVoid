@@ -503,6 +503,255 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
       ctx.stroke();
       break;
     }
+    case 'coordinate_grid':
+    case 'axes_2d': {
+      const cx = x + width / 2;
+      const cy = y + height / 2;
+      const step = Math.max(16, Math.min(Math.abs(width), Math.abs(height)) / 8);
+
+      // Opcjonalna siatka kratkowa dla układu współrzędnych
+      if (shapeType === 'coordinate_grid') {
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = Math.max(1, shape.strokeWidth * 0.45);
+        ctx.beginPath();
+        for (let gx = cx; gx <= x + width; gx += step) {
+          ctx.moveTo(gx, y);
+          ctx.lineTo(gx, y + height);
+        }
+        for (let gx = cx - step; gx >= x; gx -= step) {
+          ctx.moveTo(gx, y);
+          ctx.lineTo(gx, y + height);
+        }
+        for (let gy = cy; gy <= y + height; gy += step) {
+          ctx.moveTo(x, gy);
+          ctx.lineTo(x + width, gy);
+        }
+        for (let gy = cy - step; gy >= y; gy -= step) {
+          ctx.moveTo(x, gy);
+          ctx.lineTo(x + width, gy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Osie X i Y
+      ctx.beginPath();
+      ctx.moveTo(x, cy);
+      ctx.lineTo(x + width, cy);
+      ctx.moveTo(cx, y + height);
+      ctx.lineTo(cx, y);
+
+      // Podziałki (ticks)
+      const tickSize = Math.max(3, Math.min(7, step * 0.22));
+      for (let gx = cx + step; gx < x + width - 12; gx += step) {
+        ctx.moveTo(gx, cy - tickSize);
+        ctx.lineTo(gx, cy + tickSize);
+      }
+      for (let gx = cx - step; gx > x + 4; gx -= step) {
+        ctx.moveTo(gx, cy - tickSize);
+        ctx.lineTo(gx, cy + tickSize);
+      }
+      for (let gy = cy + step; gy < y + height - 4; gy += step) {
+        ctx.moveTo(cx - tickSize, gy);
+        ctx.lineTo(cx + tickSize, gy);
+      }
+      for (let gy = cy - step; gy > y + 12; gy -= step) {
+        ctx.moveTo(cx - tickSize, gy);
+        ctx.lineTo(cx + tickSize, gy);
+      }
+
+      // Groty strzałek na osi X (prawo) i Y (góra)
+      const arrowLen = Math.max(8, Math.min(16, shape.strokeWidth * 3.5));
+      ctx.moveTo(x + width, cy);
+      ctx.lineTo(x + width - arrowLen, cy - arrowLen * 0.5);
+      ctx.moveTo(x + width, cy);
+      ctx.lineTo(x + width - arrowLen, cy + arrowLen * 0.5);
+
+      ctx.moveTo(cx, y);
+      ctx.lineTo(cx - arrowLen * 0.5, y + arrowLen);
+      ctx.moveTo(cx, y);
+      ctx.lineTo(cx + arrowLen * 0.5, y + arrowLen);
+      ctx.stroke();
+
+      // Etykiety x, y, 0
+      const fontSize = Math.max(10, Math.min(18, Math.min(Math.abs(width), Math.abs(height)) * 0.09));
+      ctx.fillStyle = shape.color;
+      ctx.font = `italic 600 ${fontSize}px sans-serif`;
+      ctx.fillText('x', x + width - fontSize * 0.9, cy + fontSize * 1.1);
+      ctx.fillText('y', cx + fontSize * 0.55, y + fontSize * 0.95);
+      ctx.font = `600 ${Math.max(9, fontSize * 0.85)}px sans-serif`;
+      ctx.fillText('0', cx - fontSize * 0.95, cy + fontSize * 1.05);
+      break;
+    }
+    case 'number_line': {
+      const cy = y + height / 2;
+      const cx = x + width / 2;
+      const step = Math.max(18, Math.abs(width) / 10);
+      const tickH = Math.max(4, Math.min(10, Math.abs(height) * 0.28));
+      const arrowLen = Math.max(8, Math.min(16, shape.strokeWidth * 3.5));
+
+      ctx.beginPath();
+      ctx.moveTo(x, cy);
+      ctx.lineTo(x + width, cy);
+      // Grot na końcu
+      ctx.moveTo(x + width, cy);
+      ctx.lineTo(x + width - arrowLen, cy - arrowLen * 0.5);
+      ctx.moveTo(x + width, cy);
+      ctx.lineTo(x + width - arrowLen, cy + arrowLen * 0.5);
+
+      // Środkowa kreska "0"
+      ctx.moveTo(cx, cy - tickH * 1.25);
+      ctx.lineTo(cx, cy + tickH * 1.25);
+
+      for (let gx = cx + step; gx < x + width - arrowLen - 4; gx += step) {
+        ctx.moveTo(gx, cy - tickH);
+        ctx.lineTo(gx, cy + tickH);
+      }
+      for (let gx = cx - step; gx > x + 4; gx -= step) {
+        ctx.moveTo(gx, cy - tickH);
+        ctx.lineTo(gx, cy + tickH);
+      }
+      ctx.stroke();
+
+      const fontSize = Math.max(10, Math.min(16, Math.abs(width) * 0.05));
+      ctx.fillStyle = shape.color;
+      ctx.font = `600 ${fontSize}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('0', cx, cy + tickH * 1.25 + fontSize);
+      ctx.font = `italic 600 ${fontSize}px sans-serif`;
+      ctx.fillText('x', x + width - fontSize * 0.6, cy + tickH + fontSize);
+      ctx.textAlign = 'start';
+      break;
+    }
+    case 'curly_brace': {
+      const w = width;
+      const h = height;
+      const spineX = x + w * 0.52;
+      const midY = y + h * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x + w, y);
+      ctx.bezierCurveTo(spineX, y, spineX, y + h * 0.08, spineX, y + h * 0.25);
+      ctx.lineTo(spineX, y + h * 0.36);
+      ctx.bezierCurveTo(spineX, y + h * 0.46, x + w * 0.22, midY, x, midY);
+      ctx.bezierCurveTo(x + w * 0.22, midY, spineX, y + h * 0.54, spineX, y + h * 0.64);
+      ctx.lineTo(spineX, y + h * 0.75);
+      ctx.bezierCurveTo(spineX, y + h * 0.92, spineX, y + h, x + w, y + h);
+      ctx.stroke();
+      break;
+    }
+    case 'right_triangle': {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + height);
+      ctx.lineTo(x + width, y + height);
+      ctx.closePath();
+      if (shape.fillColor) ctx.fill();
+      ctx.stroke();
+
+      // Znak kąta prostego 90° w lewym dolnym narożniku
+      const sq = Math.max(8, Math.min(24, Math.abs(width) * 0.2, Math.abs(height) * 0.2));
+      const sx = width >= 0 ? x + sq : x - sq;
+      const sy = height >= 0 ? y + height - sq : y + height + sq;
+      ctx.beginPath();
+      ctx.moveTo(x, sy);
+      ctx.lineTo(sx, sy);
+      ctx.lineTo(sx, y + height);
+      ctx.stroke();
+      break;
+    }
+    case 'angle_arc': {
+      const vx = x;
+      const vy = y + height;
+      const pEnd1 = { x: x + width, y: vy };
+      const pEnd2 = { x: x + width * 0.82, y };
+      ctx.beginPath();
+      ctx.moveTo(pEnd2.x, pEnd2.y);
+      ctx.lineTo(vx, vy);
+      ctx.lineTo(pEnd1.x, pEnd1.y);
+      ctx.stroke();
+
+      const a1 = Math.atan2(pEnd1.y - vy, pEnd1.x - vx);
+      const a2 = Math.atan2(pEnd2.y - vy, pEnd2.x - vx);
+      const arcR = Math.max(10, Math.min(Math.abs(width), Math.abs(height)) * 0.36);
+      ctx.beginPath();
+      ctx.arc(vx, vy, arcR, a2, a1, false);
+      ctx.stroke();
+      break;
+    }
+    case 'parabola': {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + width / 2, y + height * 2, x + width, y);
+      ctx.stroke();
+      break;
+    }
+    case 'cube_3d': {
+      const ox = width * 0.28;
+      const oy = height * 0.25;
+      const fw = width - ox;
+      const fh = height - oy;
+      const fy = y + oy;
+
+      // Widoczne krawędzie ciągłe
+      ctx.beginPath();
+      ctx.rect(x, fy, fw, fh);
+      // Górna ściana i prawa ściana
+      ctx.moveTo(x, fy);
+      ctx.lineTo(x + ox, y);
+      ctx.lineTo(x + width, y);
+      ctx.lineTo(x + fw, fy);
+      ctx.moveTo(x + width, y);
+      ctx.lineTo(x + width, y + fh);
+      ctx.lineTo(x + fw, y + height);
+      if (shape.fillColor) ctx.fill();
+      ctx.stroke();
+
+      // Ukryte krawędzie z tyłu (przerywane)
+      ctx.save();
+      const dashLen = Math.max(4, shape.strokeWidth * 2.2);
+      ctx.setLineDash([dashLen, dashLen]);
+      ctx.beginPath();
+      ctx.moveTo(x + ox, y);
+      ctx.lineTo(x + ox, y + fh);
+      ctx.lineTo(x, y + height);
+      ctx.moveTo(x + ox, y + fh);
+      ctx.lineTo(x + width, y + fh);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'cylinder_3d': {
+      const rx = Math.abs(width) / 2;
+      const ry = Math.max(6, Math.min(Math.abs(height) * 0.16, Math.abs(width) * 0.22));
+      const cx = x + width / 2;
+      const topY = y + ry;
+      const botY = y + height - ry;
+
+      // Górna pełna elipsa + boki + dolna przednia półelipsa
+      ctx.beginPath();
+      ctx.ellipse(cx, topY, rx, ry, 0, 0, Math.PI * 2);
+      ctx.moveTo(cx - rx, topY);
+      ctx.lineTo(cx - rx, botY);
+      ctx.moveTo(cx + rx, topY);
+      ctx.lineTo(cx + rx, botY);
+      if (shape.fillColor) ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(cx, botY, rx, ry, 0, 0, Math.PI, false);
+      ctx.stroke();
+
+      // Tylna połowa dolnej elipsy (przerywana)
+      ctx.save();
+      const dashLen = Math.max(4, shape.strokeWidth * 2.2);
+      ctx.setLineDash([dashLen, dashLen]);
+      ctx.beginPath();
+      ctx.ellipse(cx, botY, rx, ry, 0, Math.PI, Math.PI * 2, false);
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
   }
 
   ctx.restore();
@@ -1432,7 +1681,20 @@ function getSnappedNonPolyHandles(shape: ShapeElement): { center?: Point; handle
       ],
     };
   }
-  if (shape.shapeType === 'star' || shape.shapeType === 'heart' || shape.shapeType === 'speech_bubble') {
+  if (
+    shape.shapeType === 'star' ||
+    shape.shapeType === 'heart' ||
+    shape.shapeType === 'speech_bubble' ||
+    shape.shapeType === 'axes_2d' ||
+    shape.shapeType === 'coordinate_grid' ||
+    shape.shapeType === 'number_line' ||
+    shape.shapeType === 'curly_brace' ||
+    shape.shapeType === 'right_triangle' ||
+    shape.shapeType === 'angle_arc' ||
+    shape.shapeType === 'parabola' ||
+    shape.shapeType === 'cube_3d' ||
+    shape.shapeType === 'cylinder_3d'
+  ) {
     return {
       handles: [
         { x: shape.x, y: shape.y }, // 0: TL

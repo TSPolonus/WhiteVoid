@@ -16,7 +16,16 @@ export type ShapeType =
   | 'star'
   | 'hexagon'
   | 'heart'
-  | 'speech_bubble';
+  | 'speech_bubble'
+  | 'axes_2d'
+  | 'coordinate_grid'
+  | 'number_line'
+  | 'curly_brace'
+  | 'right_triangle'
+  | 'angle_arc'
+  | 'parabola'
+  | 'cube_3d'
+  | 'cylinder_3d';
 
 export type EraserMode = 'stroke' | 'brush';
 

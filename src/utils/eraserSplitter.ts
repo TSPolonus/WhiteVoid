@@ -401,6 +401,128 @@ export function shapeToPolylines(shape: ShapeElement): { polylines: Point[][]; i
     return { polylines: [applyRot(pts)], isClosed: true };
   }
 
+  if (shapeType === 'axes_2d' || shapeType === 'coordinate_grid') {
+    const cx = x + width / 2;
+    const cy = y + height / 2;
+    const arrowLen = Math.max(8, Math.min(16, shape.strokeWidth * 3.5));
+    const lines: Point[][] = [
+      applyRot([{ x, y: cy }, { x: x + width, y: cy }]),
+      applyRot([{ x: cx, y: y + height }, { x: cx, y }]),
+      applyRot([{ x: x + width - arrowLen, y: cy - arrowLen * 0.5 }, { x: x + width, y: cy }, { x: x + width - arrowLen, y: cy + arrowLen * 0.5 }]),
+      applyRot([{ x: cx - arrowLen * 0.5, y: y + arrowLen }, { x: cx, y }, { x: cx + arrowLen * 0.5, y: y + arrowLen }]),
+    ];
+    return { polylines: lines, isClosed: false };
+  }
+
+  if (shapeType === 'number_line') {
+    const cy = y + height / 2;
+    const arrowLen = Math.max(8, Math.min(16, shape.strokeWidth * 3.5));
+    const lines: Point[][] = [
+      applyRot([{ x, y: cy }, { x: x + width, y: cy }]),
+      applyRot([{ x: x + width - arrowLen, y: cy - arrowLen * 0.5 }, { x: x + width, y: cy }, { x: x + width - arrowLen, y: cy + arrowLen * 0.5 }]),
+    ];
+    return { polylines: lines, isClosed: false };
+  }
+
+  if (shapeType === 'curly_brace') {
+    const spineX = x + width * 0.52;
+    const midY = y + height * 0.5;
+    const segs = 12;
+    const pts: Point[] = [{ x: x + width, y }];
+    for (let i = 1; i <= segs; i++) {
+      pts.push(cubicBezierPoint({ x: x + width, y }, { x: spineX, y }, { x: spineX, y: y + height * 0.08 }, { x: spineX, y: y + height * 0.25 }, i / segs));
+    }
+    pts.push({ x: spineX, y: y + height * 0.36 });
+    for (let i = 1; i <= segs; i++) {
+      pts.push(cubicBezierPoint({ x: spineX, y: y + height * 0.36 }, { x: spineX, y: y + height * 0.46 }, { x: x + width * 0.22, y: midY }, { x, y: midY }, i / segs));
+    }
+    for (let i = 1; i <= segs; i++) {
+      pts.push(cubicBezierPoint({ x, y: midY }, { x: x + width * 0.22, y: midY }, { x: spineX, y: y + height * 0.54 }, { x: spineX, y: y + height * 0.64 }, i / segs));
+    }
+    pts.push({ x: spineX, y: y + height * 0.75 });
+    for (let i = 1; i <= segs; i++) {
+      pts.push(cubicBezierPoint({ x: spineX, y: y + height * 0.75 }, { x: spineX, y: y + height * 0.92 }, { x: spineX, y: y + height }, { x: x + width, y: y + height }, i / segs));
+    }
+    return { polylines: [applyRot(pts)], isClosed: false };
+  }
+
+  if (shapeType === 'right_triangle') {
+    const tri = applyRot([
+      { x, y },
+      { x, y: y + height },
+      { x: x + width, y: y + height },
+      { x, y },
+    ]);
+    return { polylines: [tri], isClosed: true };
+  }
+
+  if (shapeType === 'angle_arc') {
+    const vx = x;
+    const vy = y + height;
+    const pEnd1 = { x: x + width, y: vy };
+    const pEnd2 = { x: x + width * 0.82, y };
+    const arcR = Math.max(10, Math.min(Math.abs(width), Math.abs(height)) * 0.36);
+    const a1 = Math.atan2(pEnd1.y - vy, pEnd1.x - vx);
+    const a2 = Math.atan2(pEnd2.y - vy, pEnd2.x - vx);
+    const arcPts: Point[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const a = a2 + ((a1 - a2) * i) / 16;
+      arcPts.push({ x: vx + arcR * Math.cos(a), y: vy + arcR * Math.sin(a) });
+    }
+    return {
+      polylines: [applyRot([pEnd2, { x: vx, y: vy }, pEnd1]), applyRot(arcPts)],
+      isClosed: false,
+    };
+  }
+
+  if (shapeType === 'parabola') {
+    const pts: Point[] = [];
+    const p0 = { x, y };
+    const ctrl = { x: x + width / 2, y: y + height * 2 };
+    const p2 = { x: x + width, y };
+    for (let i = 0; i <= 32; i++) {
+      pts.push(quadBezierPoint(p0, ctrl, p2, i / 32));
+    }
+    return { polylines: [applyRot(pts)], isClosed: false };
+  }
+
+  if (shapeType === 'cube_3d') {
+    const ox = width * 0.28;
+    const oy = height * 0.25;
+    const fw = width - ox;
+    const fh = height - oy;
+    const fy = y + oy;
+    const lines: Point[][] = [
+      applyRot([{ x, y: fy }, { x: x + fw, y: fy }, { x: x + fw, y: y + height }, { x, y: y + height }, { x, y: fy }]),
+      applyRot([{ x, y: fy }, { x: x + ox, y }, { x: x + width, y }, { x: x + fw, y: fy }]),
+      applyRot([{ x: x + width, y }, { x: x + width, y: y + fh }, { x: x + fw, y: y + height }]),
+    ];
+    return { polylines: lines, isClosed: false };
+  }
+
+  if (shapeType === 'cylinder_3d') {
+    const rx = Math.abs(width) / 2;
+    const ry = Math.max(6, Math.min(Math.abs(height) * 0.16, Math.abs(width) * 0.22));
+    const topY = y + ry;
+    const botY = y + height - ry;
+    const topPts: Point[] = [];
+    const botPts: Point[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const a = (2 * Math.PI * i) / 40;
+      topPts.push({ x: cx + rx * Math.cos(a), y: topY + ry * Math.sin(a) });
+      botPts.push({ x: cx + rx * Math.cos(a), y: botY + ry * Math.sin(a) });
+    }
+    return {
+      polylines: [
+        applyRot(topPts),
+        applyRot(botPts),
+        applyRot([{ x: cx - rx, y: topY }, { x: cx - rx, y: botY }]),
+        applyRot([{ x: cx + rx, y: topY }, { x: cx + rx, y: botY }]),
+      ],
+      isClosed: false,
+    };
+  }
+
   // Wielokąty (rectangle, square, triangle, diamond, trapezoid, parallelogram, polygon, hexagon)
   let verts = getShapeVertices(shape);
   if (!verts && shapeType === 'square') {

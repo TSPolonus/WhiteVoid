@@ -26,9 +26,18 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 - **Gumka (Eraser):**
   - *Pędzel wycierający:* płynne ścieranie fragmentów linii, kształtów oraz obrazków — przerwanie obiektu gumką dzieli go na oddzielne, niezależne elementy.
   - *Całe linie:* natychmiastowe usuwanie całych napotkanych obiektów jednym ruchem.
-- **Gotowe kształty:** prostokąt, koło/elipsa, trójkąt, romb, gwiazda, sześciokąt, serce, dymek, linia prosta, strzałka, strzałka obustronna oraz **wielokąt foremny o dowolnej liczbie boków ($N$)**.
+- **Gotowe kształty i symbole matematyczne:**
+  - *Podstawowe:* prostokąt, koło/elipsa, trójkąt, romb, gwiazda, sześciokąt, serce, dymek, linia prosta, strzałka, strzałka obustronna oraz **wielokąt foremny o dowolnej liczbie boków ($N$)**.
+  - *Matematyczne:* **układ współrzędnych 2D**, **układ współrzędnych 2D z siatką kratkową**, **oś liczbowa**, **klamra do układów równań (`{`)**, **trójkąt prostokątny ($90^\circ$)**, **kąt z łukiem**, **parabola** oraz bryły 3D (**sześcian / prostopadłościan 3D** i **walec 3D** z przerywanymi krawędziami niewidocznymi).
 - **Wskaźnik laserowy (Laser Pointer):** gładka, świecąca smuga do wskazywania elementów podczas prezentacji na żywo, która automatycznie zanika po określonym czasie.
 - **Obrazy:** wstawianie grafik z dysku, aparatu, ze schowka (`Ctrl+V`) lub metodą przeciągnij i upuść.
+- **Wbudowany kalkulator (Prosty i Naukowy):** otwierany z paska narzędzi jako pływające okno wewnątrz tablicy, które można swobodnie przesuwać oraz powiększać/zmniejszać krawędziami i narożnikiem:
+  - *Tryb Prosty:* klasyczne działania arytmetyczne, procenty, zmiana znaku, pamięć (`MC`, `MR`, `M+`, `M−`), kopiowanie wyniku i historia obliczeń.
+  - *Tryb Naukowy (rozszerzony, funkcje jak w Photomath bez dodawania zdjęć):*
+    - **Obliczenia naukowe:** tryb `DEG`/`RAD`, klawisz `2nd`, zamiana wyniku między postacią dziesiętną a dokładnym ułamkiem zwykłym lub wielokrotnością $\pi$ (`S⇔D`), podgląd kroków obliczeń, potęgi, pierwiastki dowolnego stopnia, trygonometria i funkcje odwrotne/hiperboliczne, logarytmy (`ln`, `log`, `log₂`, dowolna podstawa), silnia, kombinacje (`nCr`), wariacje (`nPr`) i `mod`.
+    - **Równania i układy równań krok po kroku:** rozwiązywanie równań z niewiadomą `x` (liniowych, kwadratowych z wyznaczaniem $\Delta$ i rozwiązań zespolonych oraz równań nieliniowych) i układów dwóch równań liniowych metodą wyznaczników wraz ze szczegółowym opisem kolejnych kroków.
+    - **Analiza funkcji $f(x)$:** interaktywny wykres z miejscami zerowymi, obliczanie wartości $f(x_0)$, pochodnej $f'(x_0)$, całki oznaczonej $\int_a^b f(x)\,dx$ oraz opcja bezpośredniego **wrysowania wykresu na tablicę** w układzie współrzędnych.
+    - **Narzędzia liczbowe:** rozkład na czynniki pierwsze z listą dzielników, obliczanie `NWD` i `NWW` (algorytm Euklidesa), skracanie ułamków zwykłych oraz konwerter systemów liczbowych (`DEC` / `BIN` / `OCT` / `HEX`).
 
 ### 3. Automatyczne rozpoznawanie kształtów (Auto-Shape Snap)
 - Podczas rysowania **długopisem** narysuj odręcznie linię prostą, strzałkę, okrąg, trójkąt lub czworokąt (kwadrat, prostokąt, romb, równoległobok) i przytrzymaj końcówkę przez krótką chwilę bez odrywania.

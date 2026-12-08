@@ -40,6 +40,7 @@ import {
   eraseShapeWithSegment,
   eraseImageWithSegment,
   splitErasedImageIntoComponents,
+  shapeToPolylines,
 } from './utils/eraserSplitter';
 import { BoardNetworkManager, generateRoomCode } from './utils/webrtc';
 import { Toolbar } from './components/Toolbar';
@@ -48,6 +49,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { PasswordPromptModal } from './components/PasswordPromptModal';
 import { OffscreenIndicators } from './components/OffscreenIndicators';
 import { AboutModal } from './components/AboutModal';
+import { CalculatorWindow } from './components/CalculatorWindow';
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -107,6 +109,7 @@ export const App: React.FC = () => {
   const [currentTool, setCurrentTool] = useState<Tool>('pen');
   const [currentShape, setCurrentShape] = useState<ShapeType>('rectangle');
   const [autoShapeEnabled, setAutoShapeEnabled] = useState<boolean>(true);
+  const [isCalculatorOpen, setIsCalculatorOpen] = useState<boolean>(false);
 
   // Multi-element selection state
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
@@ -676,6 +679,14 @@ export const App: React.FC = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -2564,8 +2575,15 @@ export const App: React.FC = () => {
       } else if (el.type === 'shape') {
         if (el.shapeType === 'rectangle') {
           svgContent += `<rect x="${el.x}" y="${el.y}" width="${el.width}" height="${el.height}" fill="none" stroke="${el.color}" stroke-width="${el.strokeWidth}" />\n`;
-        } else if (el.shapeType === 'circle') {
+        } else if (el.shapeType === 'circle' || el.shapeType === 'ellipse') {
           svgContent += `<ellipse cx="${el.x + el.width / 2}" cy="${el.y + el.height / 2}" rx="${el.width / 2}" ry="${el.height / 2}" fill="none" stroke="${el.color}" stroke-width="${el.strokeWidth}" />\n`;
+        } else {
+          const { polylines } = shapeToPolylines(el);
+          for (const poly of polylines) {
+            if (poly.length < 2) continue;
+            const d = poly.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+            svgContent += `<path d="${d}" fill="none" stroke="${el.color}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />\n`;
+          }
         }
       }
     }
@@ -2607,6 +2625,81 @@ export const App: React.FC = () => {
 
   const handlePasswordSubmit = (password: string) => {
     networkManagerRef.current?.connect(boardSettings.roomCode, password);
+  };
+
+  const handlePlotFunctionOnBoard = (
+    samples: { x: number; y: number }[],
+    xMin: number,
+    xMax: number,
+    label: string
+  ) => {
+    if (samples.length < 2 || xMax <= xMin) return;
+    const validYs = samples.filter((s) => Number.isFinite(s.y) && Math.abs(s.y) < 1e4).map((s) => s.y);
+    if (validYs.length === 0) {
+      showToastRef.current('Brak poprawnych punktów do narysowania wykresu');
+      return;
+    }
+
+    const cx = (window.innerWidth / 2 - transform.x) / transform.scale;
+    const cy = (window.innerHeight / 2 - transform.y) / transform.scale;
+    const size = Math.round(360 / transform.scale);
+    const x0 = cx - size / 2;
+    const y0 = cy - size / 2;
+    const yLimit = Math.max(1, Math.min(50, Math.max(...validYs.map((v) => Math.abs(v))) * 1.15));
+
+    const gridColor = boardSettings.backgroundColor === '#ffffff' || boardSettings.backgroundColor === '#f8fafc'
+      ? '#475569'
+      : '#cbd5e1';
+
+    const gridShape: ShapeElement = {
+      id: 'shape_' + Math.random().toString(36).substring(2, 9),
+      type: 'shape',
+      shapeType: 'coordinate_grid',
+      x: x0,
+      y: y0,
+      width: size,
+      height: size,
+      color: gridColor,
+      strokeWidth: Math.max(1.5, 2 / transform.scale),
+      timestamp: Date.now(),
+      userId: networkManagerRef.current?.getUserId(),
+    };
+
+    const segments: Point[][] = [];
+    let currentSeg: Point[] = [];
+    for (const pt of samples) {
+      if (!Number.isFinite(pt.y) || Math.abs(pt.y) > yLimit * 1.35) {
+        if (currentSeg.length >= 2) segments.push(currentSeg);
+        currentSeg = [];
+        continue;
+      }
+      const wx = x0 + ((pt.x - xMin) / (xMax - xMin)) * size;
+      const wy = y0 + size - ((pt.y + yLimit) / (2 * yLimit)) * size;
+      currentSeg.push({ x: wx, y: wy });
+    }
+    if (currentSeg.length >= 2) segments.push(currentSeg);
+
+    const curveStrokes: StrokeElement[] = segments.map((pts) => ({
+      id: 'stroke_' + Math.random().toString(36).substring(2, 9),
+      type: 'stroke',
+      tool: 'pen',
+      points: pts,
+      color: '#2563eb',
+      size: Math.max(2, 3 / transform.scale),
+      opacity: 1,
+      timestamp: Date.now(),
+      userId: networkManagerRef.current?.getUserId(),
+    }));
+
+    const added: CanvasElement[] = [gridShape, ...curveStrokes];
+    pushUndoAction({ type: 'add', elements: added });
+    pushToHistory([...elementsRef.current, ...added]);
+    if (isInLobby) {
+      added.forEach((el) => {
+        networkManagerRef.current?.broadcast({ type: 'element_add', element: el });
+      });
+    }
+    showToastRef.current(`📈 Wrysowano wykres f(x) = ${label}`);
   };
 
   const updateToolSetting = <T extends keyof ToolSettings>(tool: T, settings: Partial<ToolSettings[T]>) => {
@@ -2777,6 +2870,14 @@ export const App: React.FC = () => {
         onSendToBack={handleSendToBack}
         onUpdateCircleRadius={handleSetCircleRadius}
         onUpdateSelectedColor={handleUpdateSelectedColor}
+        isCalculatorOpen={isCalculatorOpen}
+        onToggleCalculator={() => setIsCalculatorOpen((p) => !p)}
+      />
+
+      <CalculatorWindow
+        isOpen={isCalculatorOpen}
+        onClose={() => setIsCalculatorOpen(false)}
+        onPlotFunctionOnBoard={handlePlotFunctionOnBoard}
       />
 
       {isInLobby && (
