@@ -74,6 +74,7 @@ export class BoardNetworkManager {
   private joinAckTimer: number | null = null;
   private passwordAttempt?: string;
   private hasReceivedJoinAck: boolean = false;
+  private hasConnectedOnce: boolean = false;
 
   constructor(
     callbacks: NetworkCallbacks,
@@ -95,6 +96,7 @@ export class BoardNetworkManager {
   public connect(roomCode: string, passwordAttempt?: string) {
     this.roomCode = roomCode.toUpperCase().trim();
     this.passwordAttempt = passwordAttempt;
+    this.hasConnectedOnce = false;
     this.disconnect();
     this.callbacks.onConnectionStatusChange('connecting');
 
@@ -123,29 +125,34 @@ export class BoardNetworkManager {
       const directTopic = `infdraw/v4/${cleanCode}/direct/${this.myUserId}`;
 
       client.on('connect', () => {
-        // Subskrybuj kanał wspólny pokoju oraz kanał wiadomości bezpośrednich
-        client.subscribe([broadcastTopic, directTopic], { qos: 0 }, (err) => {
+        // Subskrybuj kanał wspólny pokoju oraz kanał wiadomości bezpośrednich z QoS 1
+        client.subscribe([broadcastTopic, directTopic], { qos: 1 }, (err) => {
           if (err) {
             console.warn('Błąd subskrypcji kanałów MQTT:', err);
             return;
           }
 
-          // Wyślij powitanie i zgłoszenie chęci dołączenia (Join request)
-          this.publishToTopic(broadcastTopic, {
-            type: 'join',
-            userId: this.myUserId,
-            userName: this.myUserName,
-            password: this.passwordAttempt,
-          });
+          const shouldRequestJoin = !this.hasConnectedOnce || (!this.hasReceivedJoinAck && !this.isHost);
+          this.hasConnectedOnce = true;
 
-          // Jeśli w ciągu 2.2s nikt nie odpowie (brak istniejących uczestników), stajemy się Hostem
-          if (this.joinAckTimer) clearTimeout(this.joinAckTimer);
-          this.joinAckTimer = window.setTimeout(() => {
-            if (!this.hasReceivedJoinAck) {
-              this.isHost = true;
-              this.callbacks.onConnectionStatusChange('host');
-            }
-          }, 2200);
+          if (shouldRequestJoin) {
+            // Wyślij powitanie i zgłoszenie chęci dołączenia (Join request)
+            this.publishToTopic(broadcastTopic, {
+              type: 'join',
+              userId: this.myUserId,
+              userName: this.myUserName,
+              password: this.passwordAttempt,
+            });
+
+            // Jeśli w ciągu 2.2s nikt nie odpowie (brak istniejących uczestników), stajemy się Hostem
+            if (this.joinAckTimer) clearTimeout(this.joinAckTimer);
+            this.joinAckTimer = window.setTimeout(() => {
+              if (!this.hasReceivedJoinAck) {
+                this.isHost = true;
+                this.callbacks.onConnectionStatusChange('host');
+              }
+            }, 2200);
+          }
 
           this.startHeartbeat();
           this.flushPendingQueue();
@@ -361,6 +368,16 @@ export class BoardNetworkManager {
   }
 
   private publishToTopic(topic: string, msg: NetworkMessage) {
+    const isDurable =
+      msg.type === 'element_add' ||
+      msg.type === 'element_update' ||
+      msg.type === 'element_delete' ||
+      msg.type === 'board_sync' ||
+      msg.type === 'force_refresh_all' ||
+      msg.type === 'board_settings_update' ||
+      msg.type === 'join' ||
+      msg.type === 'join_ack';
+
     if (!this.client || !this.client.connected) {
       if (
         msg.type === 'element_add' ||
@@ -381,7 +398,7 @@ export class BoardNetworkManager {
 
     try {
       const payloadStr = JSON.stringify(envelope);
-      this.client.publish(topic, payloadStr, { qos: 0 });
+      this.client.publish(topic, payloadStr, { qos: isDurable ? 1 : 0 });
     } catch (err) {
       console.warn('Błąd publikacji wiadomości MQTT:', err);
     }

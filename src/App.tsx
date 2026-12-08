@@ -150,9 +150,13 @@ export const App: React.FC = () => {
   const [isMarqueeSelecting, setIsMarqueeSelecting] = useState(false);
   const [marqueeBox, setMarqueeBox] = useState<{ start: Point; current: Point } | null>(null);
 
-  // Active drawing & dragging states
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [currentStroke, setCurrentStroke] = useState<Point[]>([]);
+  // Active drawing & dragging states (refs for synchronous zero-drop fast stylus strokes)
+  const isDrawingRef = useRef<boolean>(false);
+  const currentStrokeRef = useRef<Point[]>([]);
+  const activeDrawingPointerIdRef = useRef<number | null>(null);
+  const activeDrawingPointerTypeRef = useRef<string | null>(null);
+  const activeDrawingToolRef = useRef<Tool | null>(null);
+  const lastPenActivityTimeRef = useRef<number>(0);
   const [snappedShape, setSnappedShape] = useState<ShapeElement | null>(null);
   const [dragStart, setDragStart] = useState<Point | null>(null);
   // Stroke initial snapshots for drag (keyed by id -> full points[])
@@ -182,8 +186,8 @@ export const App: React.FC = () => {
   const holdTimerRef = useRef<number | null>(null);
   const lastAnchorRef = useRef<Point | null>(null);
 
-  // Multi-touch gestures & Two-finger double-tap to undo (iOS/iPad Procreate style)
-  const activePointers = useRef<Map<number, Point>>(new Map());
+  // Multi-touch gestures & Two-finger double-tap to undo (ONLY stores touch pointers, never pen/mouse)
+  const activeTouchPointers = useRef<Map<number, { pt: Point; time: number }>>(new Map());
   const initialPinchDist = useRef<number | null>(null);
   const initialScale = useRef<number>(1);
   const isSpacePressed = useRef<boolean>(false);
@@ -368,7 +372,11 @@ export const App: React.FC = () => {
     pushToHistory([...elementsRef.current.filter((e) => e.id !== shapeWithUser.id), shapeWithUser]);
     networkManagerRef.current?.broadcast({ type: 'element_add', element: shapeWithUser });
     updateSnappedShape(null);
-    setCurrentStroke([]);
+    isDrawingRef.current = false;
+    currentStrokeRef.current = [];
+    activeDrawingPointerIdRef.current = null;
+    activeDrawingPointerTypeRef.current = null;
+    activeDrawingToolRef.current = null;
     isAdjustingSnappedShapeRef.current = false;
     activeSnappedVertexIndexRef.current = null;
     snappedInitialShapeRef.current = null;
@@ -379,7 +387,11 @@ export const App: React.FC = () => {
   const handleUndo = useCallback(() => {
     if (snappedShapeRef.current) {
       updateSnappedShape(null);
-      setCurrentStroke([]);
+      isDrawingRef.current = false;
+      currentStrokeRef.current = [];
+      activeDrawingPointerIdRef.current = null;
+      activeDrawingPointerTypeRef.current = null;
+      activeDrawingToolRef.current = null;
       isAdjustingSnappedShapeRef.current = false;
       activeSnappedVertexIndexRef.current = null;
       snappedInitialShapeRef.current = null;
@@ -811,7 +823,11 @@ export const App: React.FC = () => {
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (snappedShapeRef.current) {
           updateSnappedShape(null);
-          setCurrentStroke([]);
+          isDrawingRef.current = false;
+          currentStrokeRef.current = [];
+          activeDrawingPointerIdRef.current = null;
+          activeDrawingPointerTypeRef.current = null;
+          activeDrawingToolRef.current = null;
           isAdjustingSnappedShapeRef.current = false;
           activeSnappedVertexIndexRef.current = null;
         } else if (selectedElementIds.length > 0 && !(e.target instanceof HTMLInputElement)) {
@@ -820,7 +836,11 @@ export const App: React.FC = () => {
       } else if (e.key === 'Escape') {
         if (snappedShapeRef.current) {
           updateSnappedShape(null);
-          setCurrentStroke([]);
+          isDrawingRef.current = false;
+          currentStrokeRef.current = [];
+          activeDrawingPointerIdRef.current = null;
+          activeDrawingPointerTypeRef.current = null;
+          activeDrawingToolRef.current = null;
           isAdjustingSnappedShapeRef.current = false;
           activeSnappedVertexIndexRef.current = null;
         }
@@ -839,11 +859,28 @@ export const App: React.FC = () => {
       }
     };
 
+    const handleWindowReset = () => {
+      activeTouchPointers.current.clear();
+      initialPinchDist.current = null;
+      isSpacePressed.current = false;
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        activeTouchPointers.current.clear();
+        initialPinchDist.current = null;
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowReset);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowReset);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [handleUndo, handleRedo, selectedElementIds, finalizeCurrentSnappedShape, snappedShape]);
 
@@ -1066,13 +1103,15 @@ export const App: React.FC = () => {
       }
 
       // 2. Dopasowany kształt w trybie edycji wierzchołków (styl Starnote) lub aktywny podgląd rysowania
+      const liveStrokePts = currentStrokeRef.current;
+      const activeTool = activeDrawingToolRef.current || currentTool;
       if (snappedShape) {
         drawShape(ctx, snappedShape);
         drawSnappedShapeEditHandles(ctx, snappedShape, transform, activeSnappedVertexIndexRef.current);
-      } else if (isDrawing && currentStroke.length > 0) {
-        if (currentTool === 'shape') {
-          const p0 = currentStroke[0];
-          const pn = currentStroke[currentStroke.length - 1];
+      } else if (isDrawingRef.current && liveStrokePts.length > 0) {
+        if (activeTool === 'shape') {
+          const p0 = liveStrokePts[0];
+          const pn = liveStrokePts[liveStrokePts.length - 1];
           const tempShape = buildShapeFromBounds(
             currentShape,
             p0,
@@ -1084,23 +1123,23 @@ export const App: React.FC = () => {
             now
           );
           drawShape(ctx, tempShape);
-        } else if (currentTool === 'pen' || currentTool === 'highlighter') {
-          const activeColor = currentTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
-          const activeSize = currentTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
+        } else if (activeTool === 'pen' || activeTool === 'highlighter') {
+          const activeColor = activeTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
+          const activeSize = activeTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
           const tempStroke: StrokeElement = {
             id: 'temp',
             type: 'stroke',
-            tool: currentTool,
-            points: currentStroke,
+            tool: activeTool,
+            points: liveStrokePts,
             color: activeColor,
             size: activeSize,
-            opacity: currentTool === 'highlighter' ? 0.40 : 1,
+            opacity: activeTool === 'highlighter' ? 0.40 : 1,
             timestamp: now,
           };
           drawStroke(ctx, tempStroke);
-        } else if (currentTool === 'eraser' && toolSettings.eraser.mode === 'brush') {
+        } else if (activeTool === 'eraser' && toolSettings.eraser.mode === 'brush') {
           // Pokazuj wyraźny obrys aktywnej gumki (rzeczywiste wycieranie dzieje się bezpośrednio na obiektach)
-          const lastP = currentStroke[currentStroke.length - 1];
+          const lastP = liveStrokePts[liveStrokePts.length - 1];
           if (lastP) {
             ctx.save();
             ctx.beginPath();
@@ -1154,8 +1193,6 @@ export const App: React.FC = () => {
     transform,
     boardSettings,
     toolSettings,
-    isDrawing,
-    currentStroke,
     snappedShape,
     currentTool,
     currentShape,
@@ -1168,116 +1205,115 @@ export const App: React.FC = () => {
 
   // Auto Shape Detection & Hold-to-adjust (tylko dla długopisu, nigdy dla zakreślacza)
   const triggerAutoShapeSnap = (snapPointerWorldPos?: Point) => {
-    if (currentTool !== 'pen') return;
-    setCurrentStroke((latestPoints) => {
-      if (latestPoints.length < 5) return latestPoints;
-      const detected = detectShape(latestPoints);
-      if (detected) {
-        const activeColor = currentTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
-        const activeSize = currentTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
-        const lastPt = latestPoints[latestPoints.length - 1];
-        const ptr =
-          snapPointerWorldPos || (lastPt ? { x: lastPt.x, y: lastPt.y } : { x: detected.x, y: detected.y });
+    const activeTool = activeDrawingToolRef.current || currentTool;
+    const latestPoints = currentStrokeRef.current;
+    if (!isDrawingRef.current || activeTool !== 'pen' || latestPoints.length < 5) return;
 
-        let initialPoints = detected.points;
-        if (detected.shapeType === 'circle') {
-          const cx = detected.x + detected.width / 2;
-          const cy = detected.y + detected.height / 2;
-          const r = Math.max(8, detected.width / 2);
-          const ang = Math.atan2(ptr.y - cy, ptr.x - cx);
-          initialPoints = [
-            { x: cx, y: cy },
-            { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) },
-          ];
-        }
+    const detected = detectShape(latestPoints);
+    if (detected) {
+      const activeColor = toolSettings.pen.color;
+      const activeSize = toolSettings.pen.size;
+      const lastPt = latestPoints[latestPoints.length - 1];
+      const ptr =
+        snapPointerWorldPos || (lastPt ? { x: lastPt.x, y: lastPt.y } : { x: detected.x, y: detected.y });
 
-        const shapeEl: ShapeElement = {
-          id: 'shape_' + Math.random().toString(36).substring(2, 9),
-          type: 'shape',
-          shapeType: detected.shapeType,
-          x: detected.x,
-          y: detected.y,
-          width: detected.width,
-          height: detected.height,
-          points: initialPoints,
-          color: activeColor,
-          strokeWidth: activeSize,
-          timestamp: Date.now(),
-        };
-        updateSnappedShape(shapeEl);
-
-        isAdjustingSnappedShapeRef.current = true;
-        snappedInitialShapeRef.current = {
-          ...shapeEl,
-          points: shapeEl.points ? shapeEl.points.map((p) => ({ ...p })) : undefined,
-        };
-        snapStartPointerRef.current = ptr;
-
-        // Ustal, który wierzchołek / uchwyt jest aktualnie trzymany przez rysik (styl Starnote)
-        if (shapeEl.shapeType === 'line' || shapeEl.shapeType === 'arrow' || shapeEl.shapeType === 'double_arrow') {
-          activeSnappedVertexIndexRef.current = 1;
-        } else if (shapeEl.shapeType === 'circle') {
-          activeSnappedVertexIndexRef.current = 1;
-        } else if (shapeEl.shapeType === 'ellipse') {
-          const cx = shapeEl.x + shapeEl.width / 2;
-          const cy = shapeEl.y + shapeEl.height / 2;
-          const handles = [
-            { x: cx, y: shapeEl.y },
-            { x: shapeEl.x + shapeEl.width, y: cy },
-            { x: cx, y: shapeEl.y + shapeEl.height },
-            { x: shapeEl.x, y: cy },
-          ];
-          let closestIdx = 1;
-          let minDist = Infinity;
-          handles.forEach((h, idx) => {
-            const d = Math.hypot(ptr.x - h.x, ptr.y - h.y);
-            if (d < minDist) {
-              minDist = d;
-              closestIdx = idx;
-            }
-          });
-          activeSnappedVertexIndexRef.current = closestIdx;
-        } else if (shapeEl.shapeType === 'star' || shapeEl.shapeType === 'heart' || shapeEl.shapeType === 'speech_bubble') {
-          const corners = [
-            { x: shapeEl.x, y: shapeEl.y },
-            { x: shapeEl.x + shapeEl.width, y: shapeEl.y },
-            { x: shapeEl.x + shapeEl.width, y: shapeEl.y + shapeEl.height },
-            { x: shapeEl.x, y: shapeEl.y + shapeEl.height },
-          ];
-          let closestIdx = 2;
-          let minDist = Infinity;
-          corners.forEach((c, idx) => {
-            const d = Math.hypot(ptr.x - c.x, ptr.y - c.y);
-            if (d < minDist) {
-              minDist = d;
-              closestIdx = idx;
-            }
-          });
-          activeSnappedVertexIndexRef.current = closestIdx;
-        } else {
-          const vertices = getShapeVertices(shapeEl);
-          if (vertices && vertices.length >= 3) {
-            let closestIdx = 0;
-            let minDist = Infinity;
-            vertices.forEach((v, idx) => {
-              const d = Math.hypot(ptr.x - v.x, ptr.y - v.y);
-              if (d < minDist) {
-                minDist = d;
-                closestIdx = idx;
-              }
-            });
-            activeSnappedVertexIndexRef.current = closestIdx;
-          }
-        }
-
-        try {
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate(40);
-          }
-        } catch (e) {}
+      let initialPoints = detected.points;
+      if (detected.shapeType === 'circle') {
+        const cx = detected.x + detected.width / 2;
+        const cy = detected.y + detected.height / 2;
+        const r = Math.max(8, detected.width / 2);
+        const ang = Math.atan2(ptr.y - cy, ptr.x - cx);
+        initialPoints = [
+          { x: cx, y: cy },
+          { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) },
+        ];
       }
-      return latestPoints;
-    });
+
+      const shapeEl: ShapeElement = {
+        id: 'shape_' + Math.random().toString(36).substring(2, 9),
+        type: 'shape',
+        shapeType: detected.shapeType,
+        x: detected.x,
+        y: detected.y,
+        width: detected.width,
+        height: detected.height,
+        points: initialPoints,
+        color: activeColor,
+        strokeWidth: activeSize,
+        timestamp: Date.now(),
+      };
+      updateSnappedShape(shapeEl);
+
+      isAdjustingSnappedShapeRef.current = true;
+      snappedInitialShapeRef.current = {
+        ...shapeEl,
+        points: shapeEl.points ? shapeEl.points.map((p) => ({ ...p })) : undefined,
+      };
+      snapStartPointerRef.current = ptr;
+
+      // Ustal, który wierzchołek / uchwyt jest aktualnie trzymany przez rysik (styl Starnote)
+      if (shapeEl.shapeType === 'line' || shapeEl.shapeType === 'arrow' || shapeEl.shapeType === 'double_arrow') {
+        activeSnappedVertexIndexRef.current = 1;
+      } else if (shapeEl.shapeType === 'circle') {
+        activeSnappedVertexIndexRef.current = 1;
+      } else if (shapeEl.shapeType === 'ellipse') {
+        const cx = shapeEl.x + shapeEl.width / 2;
+        const cy = shapeEl.y + shapeEl.height / 2;
+        const handles = [
+          { x: cx, y: shapeEl.y },
+          { x: shapeEl.x + shapeEl.width, y: cy },
+          { x: cx, y: shapeEl.y + shapeEl.height },
+          { x: shapeEl.x, y: cy },
+        ];
+        let closestIdx = 1;
+        let minDist = Infinity;
+        handles.forEach((h, idx) => {
+          const d = Math.hypot(ptr.x - h.x, ptr.y - h.y);
+          if (d < minDist) {
+            minDist = d;
+            closestIdx = idx;
+          }
+        });
+        activeSnappedVertexIndexRef.current = closestIdx;
+      } else if (shapeEl.shapeType === 'star' || shapeEl.shapeType === 'heart' || shapeEl.shapeType === 'speech_bubble') {
+        const corners = [
+          { x: shapeEl.x, y: shapeEl.y },
+          { x: shapeEl.x + shapeEl.width, y: shapeEl.y },
+          { x: shapeEl.x + shapeEl.width, y: shapeEl.y + shapeEl.height },
+          { x: shapeEl.x, y: shapeEl.y + shapeEl.height },
+        ];
+        let closestIdx = 2;
+        let minDist = Infinity;
+        corners.forEach((c, idx) => {
+          const d = Math.hypot(ptr.x - c.x, ptr.y - c.y);
+          if (d < minDist) {
+            minDist = d;
+            closestIdx = idx;
+          }
+        });
+        activeSnappedVertexIndexRef.current = closestIdx;
+      } else {
+        const vertices = getShapeVertices(shapeEl);
+        if (vertices && vertices.length >= 3) {
+          let closestIdx = 0;
+          let minDist = Infinity;
+          vertices.forEach((v, idx) => {
+            const d = Math.hypot(ptr.x - v.x, ptr.y - v.y);
+            if (d < minDist) {
+              minDist = d;
+              closestIdx = idx;
+            }
+          });
+          activeSnappedVertexIndexRef.current = closestIdx;
+        }
+      }
+
+      try {
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate(40);
+        }
+      } catch (e) {}
+    }
   };
 
   // Pointer Down Handler
@@ -1287,13 +1323,35 @@ export const App: React.FC = () => {
     } catch (err) {}
 
     const { screenPos, worldPos } = getCanvasPoint(e);
-    activePointers.current.set(e.pointerId, screenPos);
+    const now = Date.now();
+    const isPen = e.pointerType === 'pen';
+    const isTouch = e.pointerType === 'touch';
+
+    // Prune stale touch pointers (>8s without updates after missed pointercancel on tablets)
+    for (const [id, info] of activeTouchPointers.current) {
+      if (now - info.time > 8000) {
+        activeTouchPointers.current.delete(id);
+      }
+    }
+
+    if (isPen) {
+      lastPenActivityTimeRef.current = now;
+    } else if (isTouch) {
+      if (
+        boardSettings.palmRejection &&
+        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 400)
+      ) {
+        return;
+      }
+      activeTouchPointers.current.set(e.pointerId, { pt: screenPos, time: now });
+    }
 
     // Sprawdź czy użytkownik ma aktywny dopasowany kształt w trybie edycji wierzchołków (styl Starnote)
     if (snappedShapeRef.current) {
       const hitVertex = getSnappedShapeVertexAtPoint(worldPos, snappedShapeRef.current, transform);
       if (hitVertex !== null) {
         // Dotknięto wierzchołka/uchwytu: zacznij modyfikację tego konkretnego punktu!
+        activeDrawingPointerIdRef.current = e.pointerId;
         activeSnappedVertexIndexRef.current = hitVertex;
         isAdjustingSnappedShapeRef.current = true;
         snapStartPointerRef.current = worldPos;
@@ -1315,23 +1373,26 @@ export const App: React.FC = () => {
       return;
     }
 
-    // 2. Multi-touch gesture (Pinch-to-zoom / Two-finger pan & Double-tap to undo)
-    if (activePointers.current.size === 2) {
-      const pts = Array.from(activePointers.current.values());
+    // 2. Multi-touch gesture (Pinch-to-zoom / Two-finger pan & Double-tap to undo — ONLY touch pointers, never pen)
+    if (isTouch && activeTouchPointers.current.size === 2 && activeDrawingPointerTypeRef.current !== 'pen') {
+      const pts = Array.from(activeTouchPointers.current.values()).map((v) => v.pt);
       initialPinchDist.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       initialScale.current = transform.scale;
       twoFingerDownTime.current = Date.now();
       twoFingerStartPos.current = { p1: pts[0], p2: pts[1] };
       twoFingerMoved.current = false;
-      setIsDrawing(false);
+      isDrawingRef.current = false;
+      currentStrokeRef.current = [];
+      activeDrawingPointerIdRef.current = null;
+      activeDrawingPointerTypeRef.current = null;
+      activeDrawingToolRef.current = null;
       setIsMarqueeSelecting(false);
       setMarqueeBox(null);
-      setCurrentStroke([]);
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
       return;
     }
 
-    if (activePointers.current.size > 2) return;
+    if (isTouch && activeTouchPointers.current.size > 2) return;
 
     // 3. Hand tool or Spacebar pan
     if (isSpacePressed.current || currentTool === 'hand' || e.button === 1) {
@@ -1379,8 +1440,16 @@ export const App: React.FC = () => {
         setIsMarqueeSelecting(false);
         setMarqueeBox(null);
         setCurrentTool('pen');
-        setIsDrawing(true);
-        setCurrentStroke([worldPos]);
+        isDrawingRef.current = true;
+        activeDrawingPointerIdRef.current = e.pointerId;
+        activeDrawingPointerTypeRef.current = e.pointerType;
+        activeDrawingToolRef.current = 'pen';
+        currentStrokeRef.current = [
+          {
+            x: Math.round(worldPos.x * 10) / 10,
+            y: Math.round(worldPos.y * 10) / 10,
+          },
+        ];
         return;
       }
 
@@ -1426,7 +1495,10 @@ export const App: React.FC = () => {
 
     // 6. Eraser Tool: object vs brush erase
     if (currentTool === 'eraser') {
-      setIsDrawing(true);
+      isDrawingRef.current = true;
+      activeDrawingPointerIdRef.current = e.pointerId;
+      activeDrawingPointerTypeRef.current = e.pointerType;
+      activeDrawingToolRef.current = 'eraser';
       if (toolSettings.eraser.mode === 'stroke') {
         strokeEraseActionRef.current = null;
         deletedInGestureRef.current = [];
@@ -1444,7 +1516,7 @@ export const App: React.FC = () => {
         eraserBeforeElementsRef.current = elementsRef.current.map((el) => JSON.parse(JSON.stringify(el)));
         erasedImageIdsRef.current.clear();
         lastEraserPointRef.current = worldPos;
-        setCurrentStroke([worldPos]);
+        currentStrokeRef.current = [worldPos];
         applyBrushEraserSegment(worldPos, worldPos);
       }
       return;
@@ -1452,7 +1524,10 @@ export const App: React.FC = () => {
 
     // 7. Laser Pointer Tool
     if (currentTool === 'laser') {
-      setIsDrawing(true);
+      isDrawingRef.current = true;
+      activeDrawingPointerIdRef.current = e.pointerId;
+      activeDrawingPointerTypeRef.current = e.pointerType;
+      activeDrawingToolRef.current = 'laser';
       const lp: LaserPoint = {
         x: worldPos.x,
         y: worldPos.y,
@@ -1535,23 +1610,34 @@ export const App: React.FC = () => {
     }
 
     // 8. Drawing Tools (Pen, Highlighter, Shape)
-    setIsDrawing(true);
-    setCurrentStroke([worldPos]);
+    isDrawingRef.current = true;
+    activeDrawingPointerIdRef.current = e.pointerId;
+    activeDrawingPointerTypeRef.current = e.pointerType;
+    activeDrawingToolRef.current = currentTool;
+    currentStrokeRef.current = [
+      {
+        x: Math.round(worldPos.x * 10) / 10,
+        y: Math.round(worldPos.y * 10) / 10,
+      },
+    ];
     updateSnappedShape(null);
     lastAnchorRef.current = worldPos;
 
-    networkManagerRef.current?.broadcast({
-      type: 'cursor_move',
-      cursor: {
-        userId: networkManagerRef.current?.getUserId() || 'me',
-        userName: 'Użytkownik',
-        color: toolSettings.pen.color,
-        x: Math.round(worldPos.x),
-        y: Math.round(worldPos.y),
-        lastActive: Date.now(),
-        isDrawing: true,
-      },
-    });
+    if (now - lastLaserBroadcastRef.current > 120) {
+      lastLaserBroadcastRef.current = now;
+      networkManagerRef.current?.broadcast({
+        type: 'cursor_move',
+        cursor: {
+          userId: networkManagerRef.current?.getUserId() || 'me',
+          userName: 'Użytkownik',
+          color: toolSettings.pen.color,
+          x: Math.round(worldPos.x),
+          y: Math.round(worldPos.y),
+          lastActive: now,
+          isDrawing: true,
+        },
+      });
+    }
 
     if (autoShapeEnabled && currentTool === 'pen') {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -1564,14 +1650,24 @@ export const App: React.FC = () => {
   // Pointer Move Handler
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { screenPos, worldPos } = getCanvasPoint(e);
+    const now = Date.now();
 
-    if (activePointers.current.has(e.pointerId)) {
-      activePointers.current.set(e.pointerId, screenPos);
+    if (e.pointerType === 'pen') {
+      lastPenActivityTimeRef.current = now;
+    } else if (e.pointerType === 'touch') {
+      if (
+        boardSettings.palmRejection &&
+        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 400)
+      ) {
+        return;
+      }
+      if (activeTouchPointers.current.has(e.pointerId)) {
+        activeTouchPointers.current.set(e.pointerId, { pt: screenPos, time: now });
+      }
     }
 
-    // Broadcast cursor position (optymalizacja: częściej przy rysowaniu, aby wskaźniki były ultra-płynne)
-    const now = Date.now();
-    const cursorThrottle = isDrawing ? 75 : 120;
+    // Broadcast cursor position (throttled so it never floods MQTT while fast writing)
+    const cursorThrottle = isDrawingRef.current ? 110 : 150;
     if (now - lastLaserBroadcastRef.current > cursorThrottle) {
       lastLaserBroadcastRef.current = now;
       networkManagerRef.current?.broadcast({
@@ -1583,7 +1679,7 @@ export const App: React.FC = () => {
           x: Math.round(worldPos.x),
           y: Math.round(worldPos.y),
           lastActive: now,
-          isDrawing: isDrawing,
+          isDrawing: isDrawingRef.current,
         },
       });
     }
@@ -1597,9 +1693,14 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Multi-touch pinch & pan
-    if (activePointers.current.size === 2 && initialPinchDist.current !== null) {
-      const pts = Array.from(activePointers.current.values());
+    // Multi-touch pinch & pan (only touch pointers, never during pen stroke)
+    if (
+      e.pointerType === 'touch' &&
+      activeTouchPointers.current.size === 2 &&
+      initialPinchDist.current !== null &&
+      activeDrawingPointerTypeRef.current !== 'pen'
+    ) {
+      const pts = Array.from(activeTouchPointers.current.values()).map((v) => v.pt);
 
       // Sprawdź czy palce się przesunęły (odróżnienie gestu powiększania od stuknięcia)
       if (twoFingerStartPos.current) {
@@ -1627,8 +1728,14 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Palm rejection or Hand tool drag
-    if (dragStart && ((boardSettings.palmRejection && e.pointerType === 'touch' && currentTool !== 'select') || isSpacePressed.current || currentTool === 'hand' || e.buttons === 4)) {
+    // Palm rejection touch pan or Hand tool drag
+    const isPalmTouchPan =
+      boardSettings.palmRejection &&
+      e.pointerType === 'touch' &&
+      currentTool !== 'select' &&
+      activeDrawingPointerTypeRef.current !== 'pen' &&
+      now - lastPenActivityTimeRef.current >= 400;
+    if (dragStart && (isPalmTouchPan || isSpacePressed.current || currentTool === 'hand' || e.buttons === 4)) {
       const dx = screenPos.x - dragStart.x;
       const dy = screenPos.y - dragStart.y;
       setTransform((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
@@ -1865,7 +1972,7 @@ export const App: React.FC = () => {
     }
 
     // Eraser on drag (Brush Mode vs Stroke Mode)
-    if (currentTool === 'eraser' && (e.buttons === 1 || e.pointerType === 'pen' || isDrawing)) {
+    if (currentTool === 'eraser' && isDrawingRef.current && activeDrawingPointerIdRef.current === e.pointerId) {
       if (toolSettings.eraser.mode === 'stroke') {
         const hit = elementsRef.current.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
         if (hit) {
@@ -1882,17 +1989,17 @@ export const App: React.FC = () => {
           pushToHistory(next);
           networkManagerRef.current?.broadcast({ type: 'element_delete', id: hit.id });
         }
-      } else if (isDrawing) {
+      } else {
         const prev = lastEraserPointRef.current || worldPos;
         applyBrushEraserSegment(prev, worldPos);
         lastEraserPointRef.current = worldPos;
-        setCurrentStroke([worldPos]);
+        currentStrokeRef.current = [worldPos];
       }
       return;
     }
 
     // Laser pointer drag (batchowane wysyłanie co 40ms, aby nie blokować brokera MQTT)
-    if (currentTool === 'laser' && isDrawing) {
+    if (currentTool === 'laser' && isDrawingRef.current && activeDrawingPointerIdRef.current === e.pointerId) {
       const lastLaser = laserTrailsRef.current[laserTrailsRef.current.length - 1];
       if (lastLaser && !lastLaser.break && Math.hypot(worldPos.x - lastLaser.x, worldPos.y - lastLaser.y) < 2) {
         return;
@@ -1925,7 +2032,7 @@ export const App: React.FC = () => {
     }
 
     // Interaktywna modyfikacja dopasowanego kształtu — TYLKO gdy aktywny wskaźnik trzyma kształt (nigdy po puszczeniu!)
-    if (isAdjustingSnappedShapeRef.current && snappedShapeRef.current && activePointers.current.has(e.pointerId)) {
+    if (isAdjustingSnappedShapeRef.current && snappedShapeRef.current && activeDrawingPointerIdRef.current === e.pointerId) {
       const currentSnap = snappedShapeRef.current;
       const activeIdx = activeSnappedVertexIndexRef.current ?? 1;
 
@@ -2106,35 +2213,44 @@ export const App: React.FC = () => {
       }
     }
 
-    // Freehand stroke / shape drawing
-    if (isDrawing) {
-      setCurrentStroke((prev) => {
-        if (prev.length > 0) {
-          const last = prev[prev.length - 1];
-          // Deadband filter: pomijaj mikroskopijne drgania < 1.2px
-          if (Math.hypot(worldPos.x - last.x, worldPos.y - last.y) < 1.2) {
-            return prev;
-          }
-        }
-        const cleanPt = {
-          x: Math.round(worldPos.x * 10) / 10,
-          y: Math.round(worldPos.y * 10) / 10,
-        };
-        return [...prev, cleanPt];
-      });
+    // Freehand stroke / shape drawing (synchronous ref + coalesced stylus points)
+    if (isDrawingRef.current && activeDrawingPointerIdRef.current === e.pointerId) {
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const nativeEv = e.nativeEvent;
+      const coalesced =
+        typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : [];
+      const samples = coalesced.length > 0 ? coalesced : [nativeEv];
+      const minStep = Math.min(1.0, Math.max(0.4, 0.7 / Math.max(0.5, transform.scale)));
+      const pts = currentStrokeRef.current;
+      let latestWorld = worldPos;
 
-      if (autoShapeEnabled && currentTool === 'pen') {
+      for (const sample of samples) {
+        const sx = rect ? sample.clientX - rect.left : sample.clientX;
+        const sy = rect ? sample.clientY - rect.top : sample.clientY;
+        const wp = screenToWorld(sx, sy, transform);
+        latestWorld = wp;
+        const last = pts[pts.length - 1];
+        if (!last || Math.hypot(wp.x - last.x, wp.y - last.y) >= minStep) {
+          pts.push({
+            x: Math.round(wp.x * 10) / 10,
+            y: Math.round(wp.y * 10) / 10,
+          });
+        }
+      }
+
+      if (autoShapeEnabled && (activeDrawingToolRef.current || currentTool) === 'pen') {
         if (lastAnchorRef.current) {
-          const distFromAnchor = Math.hypot(worldPos.x - lastAnchorRef.current.x, worldPos.y - lastAnchorRef.current.y);
+          const distFromAnchor = Math.hypot(latestWorld.x - lastAnchorRef.current.x, latestWorld.y - lastAnchorRef.current.y);
           if (distFromAnchor > 16) {
-            lastAnchorRef.current = worldPos;
+            lastAnchorRef.current = latestWorld;
             if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
             holdTimerRef.current = window.setTimeout(() => {
-              triggerAutoShapeSnap(worldPos);
+              triggerAutoShapeSnap(latestWorld);
             }, 350);
           }
         } else {
-          lastAnchorRef.current = worldPos;
+          lastAnchorRef.current = latestWorld;
         }
       }
     }
@@ -2146,8 +2262,12 @@ export const App: React.FC = () => {
       (e.target as HTMLElement).releasePointerCapture(e.pointerId);
     } catch (err) {}
 
+    if (e.pointerType === 'pen') {
+      lastPenActivityTimeRef.current = Date.now();
+    }
+
     // Wykrywanie dwukrotnego stuknięcia dwoma palcami (Two-finger double-tap to undo - styl Procreate)
-    if (activePointers.current.size === 2) {
+    if (e.pointerType === 'touch' && activeTouchPointers.current.size === 2) {
       const duration = Date.now() - twoFingerDownTime.current;
       if (!twoFingerMoved.current && duration < 320) {
         const now = Date.now();
@@ -2161,9 +2281,16 @@ export const App: React.FC = () => {
       }
     }
 
-    activePointers.current.delete(e.pointerId);
-    if (activePointers.current.size < 2) {
-      initialPinchDist.current = null;
+    if (e.pointerType === 'touch') {
+      activeTouchPointers.current.delete(e.pointerId);
+      if (activeTouchPointers.current.size < 2) {
+        initialPinchDist.current = null;
+      }
+    }
+
+    // Critical pointer isolation: stray palm/touch lift NEVER interrupts an active stylus stroke
+    if (isDrawingRef.current && activeDrawingPointerIdRef.current !== null && e.pointerId !== activeDrawingPointerIdRef.current) {
+      return;
     }
 
     if (holdTimerRef.current) {
@@ -2255,8 +2382,11 @@ export const App: React.FC = () => {
       activeSnappedVertexIndexRef.current = null;
       snappedInitialShapeRef.current = null;
       snapStartPointerRef.current = null;
-      setIsDrawing(false);
-      setCurrentStroke([]);
+      isDrawingRef.current = false;
+      currentStrokeRef.current = [];
+      activeDrawingPointerIdRef.current = null;
+      activeDrawingPointerTypeRef.current = null;
+      activeDrawingToolRef.current = null;
       return;
     }
 
@@ -2309,27 +2439,51 @@ export const App: React.FC = () => {
       lastEraserPointRef.current = null;
       eraserBeforeElementsRef.current = null;
       erasedImageIdsRef.current.clear();
-      setCurrentStroke([]);
-      setIsDrawing(false);
+      isDrawingRef.current = false;
+      currentStrokeRef.current = [];
+      activeDrawingPointerIdRef.current = null;
+      activeDrawingPointerTypeRef.current = null;
+      activeDrawingToolRef.current = null;
       return;
     }
 
-    if (!isDrawing) return;
-    setIsDrawing(false);
+    if (!isDrawingRef.current) return;
 
     const { worldPos } = getCanvasPoint(e);
-    networkManagerRef.current?.broadcast({
-      type: 'cursor_move',
-      cursor: {
-        userId: networkManagerRef.current?.getUserId() || 'me',
-        userName: 'Użytkownik',
-        color: toolSettings.pen.color,
-        x: Math.round(worldPos.x),
-        y: Math.round(worldPos.y),
-        lastActive: Date.now(),
-        isDrawing: false,
-      },
-    });
+    const strokePoints = [...currentStrokeRef.current];
+    const drawTool = activeDrawingToolRef.current || currentTool;
+    if (strokePoints.length > 0) {
+      const lastPt = strokePoints[strokePoints.length - 1];
+      if (Math.hypot(worldPos.x - lastPt.x, worldPos.y - lastPt.y) >= 0.4) {
+        strokePoints.push({
+          x: Math.round(worldPos.x * 10) / 10,
+          y: Math.round(worldPos.y * 10) / 10,
+        });
+      }
+    }
+
+    isDrawingRef.current = false;
+    currentStrokeRef.current = [];
+    activeDrawingPointerIdRef.current = null;
+    activeDrawingPointerTypeRef.current = null;
+    activeDrawingToolRef.current = null;
+
+    const now = Date.now();
+    if (now - lastLaserBroadcastRef.current > 100) {
+      lastLaserBroadcastRef.current = now;
+      networkManagerRef.current?.broadcast({
+        type: 'cursor_move',
+        cursor: {
+          userId: networkManagerRef.current?.getUserId() || 'me',
+          userName: 'Użytkownik',
+          color: toolSettings.pen.color,
+          x: Math.round(worldPos.x),
+          y: Math.round(worldPos.y),
+          lastActive: now,
+          isDrawing: false,
+        },
+      });
+    }
 
     // Zakończenie pociągnięcia lasera i wypchnięcie ostatniej paczki punktów
     if (pendingLaserBatchRef.current.length > 0) {
@@ -2347,7 +2501,6 @@ export const App: React.FC = () => {
     if (snappedShapeRef.current) {
       isAdjustingSnappedShapeRef.current = false;
       activeSnappedVertexIndexRef.current = null;
-      setCurrentStroke([]);
       return;
     }
 
@@ -2356,10 +2509,10 @@ export const App: React.FC = () => {
     snappedInitialShapeRef.current = null;
     snapStartPointerRef.current = null;
 
-    if (currentTool === 'shape' && currentStroke.length >= 2) {
+    if (drawTool === 'shape' && strokePoints.length >= 2) {
       const myId = networkManagerRef.current?.getUserId() || 'me';
-      const p0 = currentStroke[0];
-      const pn = currentStroke[currentStroke.length - 1];
+      const p0 = strokePoints[0];
+      const pn = strokePoints[strokePoints.length - 1];
       const newShape = buildShapeFromBounds(
         currentShape,
         p0,
@@ -2372,31 +2525,29 @@ export const App: React.FC = () => {
         myId
       );
       registerMyCreatedElement(newShape);
-      pushToHistory([...elementsRef.current.filter((e) => e.id !== newShape.id), newShape]);
+      pushToHistory([...elementsRef.current.filter((el) => el.id !== newShape.id), newShape]);
       networkManagerRef.current?.broadcast({ type: 'element_add', element: newShape });
-      setCurrentStroke([]);
       return;
     }
 
-    if ((currentTool === 'pen' || currentTool === 'highlighter') && currentStroke.length > 0) {
+    if ((drawTool === 'pen' || drawTool === 'highlighter') && strokePoints.length > 0) {
       const myId = networkManagerRef.current?.getUserId() || 'me';
-      const activeColor = currentTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
-      const activeSize = currentTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
+      const activeColor = drawTool === 'pen' ? toolSettings.pen.color : toolSettings.highlighter.color;
+      const activeSize = drawTool === 'pen' ? toolSettings.pen.size : toolSettings.highlighter.size;
       const newStroke: StrokeElement = {
         id: 'stroke_' + Math.random().toString(36).substring(2, 9),
         type: 'stroke',
-        tool: currentTool,
-        points: currentStroke,
+        tool: drawTool,
+        points: strokePoints,
         color: activeColor,
         size: activeSize,
-        opacity: currentTool === 'highlighter' ? 0.40 : 1,
+        opacity: drawTool === 'highlighter' ? 0.40 : 1,
         timestamp: Date.now(),
         userId: myId,
       };
       registerMyCreatedElement(newStroke);
-      pushToHistory([...elementsRef.current.filter((e) => e.id !== newStroke.id), newStroke]);
+      pushToHistory([...elementsRef.current.filter((el) => el.id !== newStroke.id), newStroke]);
       networkManagerRef.current?.broadcast({ type: 'element_add', element: newStroke });
-      setCurrentStroke([]);
     }
   };
 
