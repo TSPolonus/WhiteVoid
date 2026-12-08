@@ -1,104 +1,58 @@
-# 🎨 WhiteVoid — Nieskończona Tablica do Rysowania
+# WhiteVoid — Nieskończona Tablica do Rysowania
 
-Nowoczesna aplikacja do rysowania z **nieskończoną przestrzenią roboczą (infinite canvas)**, działająca w przeglądarce oraz jako aplikacja na **Androidzie, iOS i HyperOS (Xiaomi)**.
-
-![WhiteVoid Preview](./public/icon.svg)
+**WhiteVoid** to lekka, nowoczesna aplikacja typu *infinite canvas* (nieskończona przestrzeń robocza) do swobodnego szkicowania, tworzenia notatek wizualnych, diagramów oraz współpracy na żywo z innymi osobami bezpośrednio w przeglądarce internetowej oraz w trybie PWA na tabletach i telefonach.
 
 ---
 
-## ✨ Kluczowe Funkcje
+## Czym jest WhiteVoid i jak działa?
 
-1. **Nieskończona tablica (Infinite Canvas)**
-   - Płynne przesuwanie tablicy (pan) oraz przybliżanie/oddalanie (zoom od 15% do 500%).
-   - Obsługa gestów dotykowych na telefonach i tabletach (szczypanie dwoma palcami do zoomu, przesuwanie).
-   - Inteligentna siatka pomocnicza (kropki, kratka lub gładkie tło).
+Aplikacja uruchamia się natychmiast w trybie lokalnym jako prywatna, nieskończona tablica zapisywana w pamięci przeglądarki — bez potrzeby zakładania konta ani konfiguracji serwerów. Wszystkie narysowane kreski, kształty i wstawione obrazy są traktowane jako niezależne obiekty wektorowe lub rastrowe, dzięki czemu możesz je w każdej chwili zaznaczać, przesuwać, obracać, skalować, duplikować, zmieniać ich kolejność warstw oraz precyzyjnie wycierać.
 
-2. **Rysowanie i Narzędzia**
-   - **Pióro (Pen)** — gładkie linie o regulowanej grubości i pełnej palecie barw.
-   - **Zakreślacz (Highlighter)** — półprzezroczyste podkreślanie tekstu i szkiców.
-   - **Gumka (Eraser)** — natychmiastowe usuwanie obiektów i linii.
-   - **Wskaźnik laserowy (Laser Pointer)** — świecący, neonowy ślad, który automatycznie znika po chwili (idealny do prezentacji i wskazywania na żywo).
-   - **Wstawianie zdjęć** — dodawanie grafik z dysku, aparatu, schowka (`Ctrl+V`) lub przeciągnij-i-upuść (Drag & Drop).
-
-3. **🪄 Automatyczne Kształty (Auto-Shape Snap)**
-   - Narysuj odręcznie figurę (np. trójkąt, koło, prostokąt, linię prostą, strzałkę).
-   - **Przytrzymaj rysik / palec / kursor bez odrywania na końcu linii przez ~0.4 sekundy**.
-   - Aplikacja automatycznie rozpozna figurę i zamieni ją w idealny kształt geometryczny!
-
-4. **🔗 Dołączanie przez Link i Współpraca na Żywo**
-   - Każda tablica ma swój unikalny identyfikator pokoju (w linku URL).
-   - Przesyłanie pociągnięć pędzla, laserowych wskaźników i kursorów innych uczestników w czasie rzeczywistym dzięki WebRTC Peer-to-Peer.
-
-5. **🔒 Status Tablicy (Publiczna / Dostęp za hasłem)**
-   - **Publiczny** — każdy, kto otrzyma link, może dołączyć i rysować.
-   - **Dostęp za hasłem** — właściciel ustala hasło; każda nowa osoba wchodząca z linku musi podać poprawne hasło, aby odblokować tablicę.
-
-6. **📱 Działanie jako aplikacja (PWA) na Android, iOS i HyperOS**
-   - **Android / HyperOS (Xiaomi):** Otwórz w Chrome / przeglądarce Mi Browser → Kliknij menu (3 kropki) → **"Zainstaluj aplikację"** lub **"Dodaj do ekranu głównego"**.
-   - **iOS (iPhone / iPad):** Otwórz w Safari → Kliknij ikonę **Udostępnij** (kwadrat ze strzałką w górę) → **"Do ekranu początkowego"**.
-
-7. **💾 Eksport i Zapis**
-   - Zapisz jako obraz **PNG**.
-   - Zapisz jako wektor **SVG**.
-   - Pełna kopia projektu do pliku **JSON** (możliwość ponownego otwarcia w dowolnym momencie).
+Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój współpracy (**Lobby**) i udostępniasz wygenerowany kod lub link. Synchronizacja tablicy, ustawień wyglądu (tło, siatka), kursorów oraz wskaźnika laserowego odbywa się w czasie rzeczywistym za pośrednictwem bezpiecznego protokołu WebSocket (MQTT over WSS), automatycznie łącząc Cię z najszybszym dostępnym brokerem europejskim.
 
 ---
 
-## 🚀 Jak uruchomić projekt lokalnie
+## Najważniejsze funkcje
 
-1. Upewnij się, że masz zainstalowany [Node.js](https://nodejs.org/).
-2. Otwórz folder w terminalu i wpisz:
-   ```bash
-   npm install
-   npm run dev
-   ```
-3. Otwórz w przeglądarce wyświetlony adres (np. `http://localhost:5173`).
+### 1. Nieskończone płótno i nawigacja
+- Płynne przesuwanie przestrzeni roboczej (*pan*) oraz przybliżanie/oddalanie (*zoom*).
+- Szybki powrót do środka tablicy lub reset powiększenia do `100%`.
+- Dostosowywane tło tablicy (jasne i ciemne motywy) oraz siatka pomocnicza (kratka, kropki lub brak siatki).
+- Na urządzeniach dotykowych (tablety i telefony): obsługa gestów dwoma palcami (szczypanie do zoomu, przesuwanie, szybkie cofnięcie stuknięciem dwoma palcami) oraz tryb **ochrony przed dłonią (Palm Rejection)** dla rysika.
 
----
+### 2. Narzędzia do rysowania i prezentacji
+- **Długopis (Pen):** gładkie, responsywne linie z możliwością wyboru koloru i grubości.
+- **Zakreślacz (Highlighter):** półprzezroczyste podkreślanie fragmentów notatek i szkiców.
+- **Gumka (Eraser):**
+  - *Pędzel wycierający:* płynne ścieranie fragmentów linii, kształtów oraz obrazków — przerwanie obiektu gumką dzieli go na oddzielne, niezależne elementy.
+  - *Całe linie:* natychmiastowe usuwanie całych napotkanych obiektów jednym ruchem.
+- **Gotowe kształty:** prostokąt, koło/elipsa, trójkąt, romb, gwiazda, sześciokąt, serce, dymek, linia prosta, strzałka, strzałka obustronna oraz **wielokąt foremny o dowolnej liczbie boków ($N$)**.
+- **Wskaźnik laserowy (Laser Pointer):** gładka, świecąca smuga do wskazywania elementów podczas prezentacji na żywo, która automatycznie zanika po określonym czasie.
+- **Obrazy:** wstawianie grafik z dysku, aparatu, ze schowka (`Ctrl+V`) lub metodą przeciągnij i upuść.
 
-## 📤 Jak wstawić projekt na GitHub
+### 3. Automatyczne rozpoznawanie kształtów (Auto-Shape Snap)
+- Podczas rysowania **długopisem** narysuj odręcznie linię prostą, strzałkę, okrąg, trójkąt lub czworokąt (kwadrat, prostokąt, romb, równoległobok) i przytrzymaj końcówkę przez krótką chwilę bez odrywania.
+- WhiteVoid automatycznie zamieni odręczny szkic w idealny kształt geometryczny i pozwoli od razu dopasować jego wierzchołki lub rozmiar przed puszczeniem rysika/myszy oraz po jego zakończeniu.
 
-### Sposób 1: Najprostszy — GitHub Desktop (zalecany dla początkujących)
-1. Pobierz darmowy program [GitHub Desktop](https://desktop.github.com/) i zaloguj się swoim kontem GitHub.
-2. W GitHub Desktop kliknij: **File** → **Add local repository...**
-3. Wybierz folder: `c:\Users\adiku\Desktop\Aplikacja do rysowania`.
-4. Jeśli pojawi się komunikat *"This directory does not appear to be a Git repository"*, kliknij **"create a repository"**.
-5. Wpisz nazwę repozytorium (np. `whitevoid`) i kliknij **Create Repository**.
-6. Kliknij niebieski przycisk u góry: **Publish repository** (możesz odznaczyć *"Keep this code private"*, jeśli chcesz publiczne repozytorium).
-7. Gotowe! Projekt jest na Twoim GitHubie.
+### 4. Zaznaczanie, edycja i transformacja obiektów
+- Zaznaczanie pojedynczych obiektów lub zaznaczanie grupowe ramką.
+- Przesuwanie, obrót o dowolny kąt za pomocą uchwytu lub skokowo o `90°`, duplikowanie, zmiana kolejności warstw (*Na wierzch* / *Pod spód*) oraz szybka zmiana koloru z paska zaznaczenia.
+- Skalowanie narożnikami i bokami — przytrzymanie klawisza `Shift` na komputerze zachowuje dokładne proporcje obiektu.
+- Dla okręgów: precyzyjna zmiana promienia (w pikselach) bezpośrednio w pływającym pasku narzędzi lub uchwytem na płótnie.
 
----
+### 5. Współpraca na żywo (Lobby)
+- Tworzenie nowego pokoju lub dołączanie za pomocą krótkiego kodu albo linku zaproszenia.
+- Tryb tablicy **publicznej** lub **chronionej hasłem** ustalanym przez gospodarza.
+- Automatyczne dopasowanie wyglądu tablicy (koloru tła i siatki) u wszystkich uczestników do stylu gospodarza po dołączeniu do lobby.
+- Widoczne na żywo kursory innych uczestników wraz ze wskaźnikami poza ekranem, ułatwiającymi szybkie przeniesienie się w miejsce pracy innej osoby.
+- Przycisk **Odśwież wszystko** dla gospodarza, pozwalający w razie potrzeby natychmiast zsynchronizować pełny stan tablicy wszystkim uczestnikom.
 
-### Sposób 2: Przez przeglądarkę (bez instalowania programów)
-1. Wejdź na [GitHub.com](https://github.com/) i utwórz nowe repozytorium (przycisk **New**).
-2. Nadaj nazwę, np. `whitevoid`, i kliknij **Create repository**.
-3. Na stronie nowego repozytorium kliknij link **"uploading an existing file"**.
-4. Zaznacz wszystkie pliki z folderu aplikacji (oprócz folderu `node_modules` i `dist`) i przeciągnij je do okna przeglądarki.
-5. Kliknij zielony przycisk **Commit changes**.
-
----
-
-### Sposób 3: Przez wiersz poleceń (Git CLI)
-1. Zainstaluj [Git for Windows](https://git-scm.com/download/win).
-2. W terminalu w folderze projektu wpisz:
-   ```bash
-   git init
-   git add .
-   git commit -m "Pierwszy commit - WhiteVoid"
-   git branch -M main
-   git remote add origin https://github.com/TWOJA_NAZWA_UZYTKOWNIKA/NAZWA_REPOZYTORIUM.git
-   git push -u origin main
-   ```
+### 6. Historia zmian i eksport
+- Pełne **Cofnij (`Ctrl+Z`)** i **Ponów (`Ctrl+Y`)** obejmujące rysowanie, przekształcanie, zmianę kolorów, gumkowanie (w tym dzielenie obiektów), wstawianie obrazów i czyszczenie tablicy.
+- Eksport tablicy do plików **PNG**, wektorowego **SVG** oraz zapis/wczytanie projektu w formacie **JSON**.
 
 ---
 
-## 🌐 Jak włączyć darmową stronę online (GitHub Pages)
+## Autor i licencja
 
-W projekcie przygotowano już plik automatycznego wdrożenia (`.github/workflows/deploy.yml`):
-1. Wejdź w swoje repozytorium na GitHubie.
-2. Przejdź do zakładki **Settings** → **Pages** (w menu po lewej stronie).
-3. W sekcji **Build and deployment** w polu **Source** zmień z *"Deploy from a branch"* na **GitHub Actions**.
-4. Przejdź do zakładki **Actions** u góry i upewnij się, że workflow *Deploy WhiteVoid to GitHub Pages* zakończył się sukcesem.
-5. Twoja aplikacja będzie dostępna pod adresem:
-   `https://TWOJA_NAZWA_UZYTKOWNIKA.github.io/NAZWA_REPOZYTORIUM/`
-6. Ten link możesz wysłać znajomym lub otworzyć na telefonie z Androidem, iOS i HyperOS!
+Twórcą aplikacji **WhiteVoid** jest **Polonus**. Szczegółowe informacje o licencji, wyłączeniu odpowiedzialności oraz użytych komponentach Open Source znajdują się w oknie **Informacje** (ikona `i` w prawym górnym rogu aplikacji).

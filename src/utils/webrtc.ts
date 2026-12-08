@@ -49,22 +49,13 @@ interface WireEnvelope {
   msg: NetworkMessage;
 }
 
-// Globalne, bezpieczne brokery WebSocket WSS o najniższym opóźnieniu w Europie (z opcją brokera własnego/lokalnego)
+// Globalne, bezpieczne brokery WebSocket WSS o najniższym opóźnieniu w Europie
 export function getBrokersList(): string[] {
-  const custom =
-    typeof window !== 'undefined'
-      ? (localStorage.getItem('whitevoid_custom_broker') || localStorage.getItem('infinity_custom_broker'))?.trim()
-      : null;
-  const list: string[] = [];
-  if (custom && (custom.startsWith('ws://') || custom.startsWith('wss://'))) {
-    list.push(custom);
-  }
-  list.push(
-    'wss://broker.hivemq.com:8884/mqtt', // Frankfurt / Central Europe (~46ms z Gdańska/Warszawy)
-    'wss://test.mosquitto.org:8081',     // Eclipse Mosquitto (~48ms z Polski)
-    'wss://broker.emqx.io:8084/mqtt'     // EMQX Global Backup
-  );
-  return list;
+  return [
+    'wss://broker.hivemq.com:8884/mqtt', // Frankfurt / Central Europe (~44ms RTT)
+    'wss://test.mosquitto.org:8081',     // Eclipse Mosquitto (~51ms RTT)
+    'wss://broker.emqx.io:8084/mqtt',    // EMQX Global Backup (~207ms RTT)
+  ];
 }
 
 export class BoardNetworkManager {

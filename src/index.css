@@ -143,3 +143,24 @@ html, body, #root {
   justify-content: center;
   padding: 16px;
 }
+
+/* Ukrycie strzałek w polu liczbowym (np. promień okręgu) */
+.no-spin-input::-webkit-inner-spin-button,
+.no-spin-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.no-spin-input {
+  -moz-appearance: textfield;
+}
+
+@keyframes toastSlideDown {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}

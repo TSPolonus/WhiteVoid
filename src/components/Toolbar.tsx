@@ -34,6 +34,11 @@ import {
   Compass,
   Crosshair,
   RefreshCw,
+  RotateCw,
+  Copy,
+  ArrowUp,
+  ArrowDown,
+  Plus,
 } from 'lucide-react';
 import type { Tool, ShapeType, BoardSettings, ToolSettings, CanvasElement } from '../types';
 
@@ -49,6 +54,8 @@ interface ToolbarProps {
   connectedCount: number;
   selectedElementId: string | null;
   selectedElement?: CanvasElement | null;
+  selectedCount: number;
+  isTouchDevice: boolean;
   onToolChange: (tool: Tool) => void;
   onShapeChange: (shape: ShapeType) => void;
   onUpdateToolSetting: <T extends keyof ToolSettings>(tool: T, settings: Partial<ToolSettings[T]>) => void;
@@ -70,6 +77,7 @@ interface ToolbarProps {
   onBringToFront: () => void;
   onSendToBack: () => void;
   onUpdateCircleRadius?: (radius: number) => void;
+  onUpdateSelectedColor?: (color: string) => void;
   isInLobby: boolean;
   isHost?: boolean;
   onHostForceRefresh?: () => void;
@@ -144,6 +152,39 @@ const getPolygonName = (sides: number): string => {
   }
 };
 
+const getShapePolishName = (shapeType: ShapeType): string => {
+  switch (shapeType) {
+    case 'rectangle':
+      return 'Prostokąt';
+    case 'circle':
+      return 'Okrąg';
+    case 'triangle':
+      return 'Trójkąt';
+    case 'diamond':
+      return 'Romb';
+    case 'polygon':
+      return 'Wielokąt';
+    case 'star':
+      return 'Gwiazda';
+    case 'hexagon':
+      return 'Sześciokąt';
+    case 'heart':
+      return 'Serce';
+    case 'speech_bubble':
+      return 'Dymek';
+    case 'line':
+      return 'Linia';
+    case 'arrow':
+      return 'Strzałka';
+    case 'double_arrow':
+      return 'Strzałka 2x';
+    default:
+      return 'Kształt';
+  }
+};
+
+const QUICK_SELECTION_COLORS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#9333ea', '#facc15', '#ffffff'];
+
 const SHAPES_LIST: { type: ShapeType; label: string; icon: React.ReactNode }[] = [
   { type: 'rectangle', label: 'Prostokąt', icon: <Square size={17} /> },
   { type: 'circle', label: 'Koło / Elipsa', icon: <Circle size={17} /> },
@@ -171,6 +212,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   connectedCount,
   selectedElementId,
   selectedElement,
+  selectedCount,
+  isTouchDevice,
   onToolChange,
   onShapeChange,
   onUpdateToolSetting,
@@ -192,6 +235,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onBringToFront,
   onSendToBack,
   onUpdateCircleRadius,
+  onUpdateSelectedColor,
   isInLobby,
   isHost,
   onHostForceRefresh,
@@ -320,31 +364,33 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         </div>
 
-        <button
-          className={`glass-panel glass-btn ${boardSettings.palmRejection ? 'active' : ''}`}
-          onClick={onTogglePalmRejection}
-          title={
-            boardSettings.palmRejection
-              ? 'Ochrona przed dłonią: WŁĄCZONA (Tylko rysik rysuje, dłoń przesuwa)'
-              : 'Ochrona przed dłonią: WYŁĄCZONA'
-          }
-          style={{
-            pointerEvents: 'auto',
-            padding: '6px 12px',
-            borderRadius: 12,
-            fontSize: 12,
-            fontWeight: 600,
-            gap: 6,
-            display: 'flex',
-            alignItems: 'center',
-            color: boardSettings.palmRejection ? '#38bdf8' : '#94a3b8',
-          }}
-        >
-          <span>✍️</span>
-          <span className="hidden-mobile">
-            {boardSettings.palmRejection ? 'Rysik rysuje / Dłoń przesuwa' : 'Tryb dotyku'}
-          </span>
-        </button>
+        {isTouchDevice && (
+          <button
+            className={`glass-panel glass-btn ${boardSettings.palmRejection ? 'active' : ''}`}
+            onClick={onTogglePalmRejection}
+            title={
+              boardSettings.palmRejection
+                ? 'Ochrona przed dłonią: WŁĄCZONA (Tylko rysik rysuje, dłoń przesuwa)'
+                : 'Ochrona przed dłonią: WYŁĄCZONA'
+            }
+            style={{
+              pointerEvents: 'auto',
+              padding: '6px 12px',
+              borderRadius: 12,
+              fontSize: 12,
+              fontWeight: 600,
+              gap: 6,
+              display: 'flex',
+              alignItems: 'center',
+              color: boardSettings.palmRejection ? '#38bdf8' : '#94a3b8',
+            }}
+          >
+            <span>✍️</span>
+            <span className="hidden-mobile">
+              {boardSettings.palmRejection ? 'Rysik rysuje / Dłoń przesuwa' : 'Tryb dotyku'}
+            </span>
+          </button>
+        )}
 
         <div
           className="glass-panel"
@@ -448,64 +494,86 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           className="glass-panel"
           style={{
             position: 'absolute',
-            top: 70,
+            top: 'max(68px, calc(env(safe-area-inset-top) + 60px))',
             left: '50%',
             transform: 'translateX(-50%)',
             display: 'flex',
             alignItems: 'center',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
             gap: 6,
-            padding: '6px 12px',
-            borderRadius: 14,
+            padding: '6px 10px',
+            borderRadius: 16,
+            background: 'rgba(15, 23, 42, 0.88)',
+            backdropFilter: 'blur(16px)',
+            WebkitBackdropFilter: 'blur(16px)',
+            border: '1px solid rgba(56, 189, 248, 0.28)',
             zIndex: 40,
             animation: 'fadeIn 0.15s ease-out',
-            boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
+            maxWidth: '94vw',
           }}
         >
-          <span style={{ fontSize: 12, color: '#38bdf8', fontWeight: 600, marginRight: 4 }}>
-            Obiekt:
-          </span>
-          <button
-            className="glass-btn"
-            onClick={onRotateSelected}
-            title="Obróć o 90° (lub przeciągnij niebieski punkt u góry, by obrócić o dowolny kąt)"
-            style={{ padding: '6px 10px', fontSize: 12, gap: 5 }}
+          {/* Etykieta typu zaznaczonego obiektu */}
+          <span
+            style={{
+              fontSize: 11,
+              color: '#38bdf8',
+              fontWeight: 700,
+              background: 'rgba(56, 189, 248, 0.14)',
+              border: '1px solid rgba(56, 189, 248, 0.25)',
+              padding: '4px 8px',
+              borderRadius: 8,
+              letterSpacing: '0.02em',
+              whiteSpace: 'nowrap',
+            }}
           >
-            🔄 <span>Obróć 90°</span>
-          </button>
+            {selectedCount > 1
+              ? `${selectedCount} zaznaczonych`
+              : selectedElement?.type === 'image'
+                ? 'Obrazek'
+                : selectedElement?.type === 'stroke'
+                  ? 'Kreska'
+                  : selectedElement?.type === 'shape'
+                    ? getShapePolishName(selectedElement.shapeType)
+                    : 'Obiekt'}
+          </span>
 
-          {/* Opcja ustalenia promienia okręgu */}
-          {selectedElement && selectedElement.type === 'shape' && selectedElement.shapeType === 'circle' && (
+          {/* Promień dla okręgu lub wymiary dla pozostałych kształtów/obrazków */}
+          {selectedCount === 1 && selectedElement?.type === 'shape' && selectedElement.shapeType === 'circle' && (
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 5,
-                padding: '0 8px',
-                borderLeft: '1px solid rgba(255, 255, 255, 0.15)',
+                gap: 4,
+                paddingLeft: 6,
+                paddingRight: 4,
+                borderLeft: '1px solid rgba(255, 255, 255, 0.12)',
               }}
             >
-              <span style={{ fontSize: 12, color: '#38bdf8', fontWeight: 600 }}>Promień (R):</span>
+              <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>R:</span>
               <button
                 className="glass-btn"
                 onClick={() => onUpdateCircleRadius?.(Math.max(5, selectedElement.width / 2 - 10))}
                 title="Zmniejsz promień o 10px"
-                style={{ padding: '2px 8px', fontSize: 13, minWidth: 24, height: 26, fontWeight: 700 }}
+                style={{ width: 24, height: 24, padding: 0, borderRadius: 7 }}
               >
-                -
+                <Minus size={12} />
               </button>
               <input
                 type="number"
+                className="no-spin-input"
                 min="5"
                 max="5000"
                 value={Math.round(selectedElement.width / 2)}
-                onChange={(e) => onUpdateCircleRadius?.(Math.max(5, parseInt(e.target.value) || 10))}
+                onChange={(e) => onUpdateCircleRadius?.(Math.max(5, parseInt(e.target.value, 10) || 10))}
                 style={{
-                  width: 54,
-                  height: 26,
+                  width: 50,
+                  height: 24,
                   background: 'rgba(0, 0, 0, 0.45)',
-                  border: '1px solid #38bdf8',
-                  borderRadius: 6,
-                  color: '#ffffff',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  borderRadius: 7,
+                  color: '#f8fafc',
                   textAlign: 'center',
                   fontSize: 12,
                   fontWeight: 600,
@@ -517,43 +585,134 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 className="glass-btn"
                 onClick={() => onUpdateCircleRadius?.(selectedElement.width / 2 + 10)}
                 title="Zwiększ promień o 10px"
-                style={{ padding: '2px 8px', fontSize: 13, minWidth: 24, height: 26, fontWeight: 700 }}
+                style={{ width: 24, height: 24, padding: 0, borderRadius: 7 }}
               >
-                +
+                <Plus size={12} />
               </button>
             </div>
           )}
+
+          {selectedCount === 1 &&
+            selectedElement &&
+            ((selectedElement.type === 'shape' && selectedElement.shapeType !== 'circle') ||
+              selectedElement.type === 'image') && (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: '#cbd5e1',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  padding: '4px 8px',
+                  borderRadius: 7,
+                  fontWeight: 500,
+                  whiteSpace: 'nowrap',
+                }}
+                title="Aktualne wymiary elementu"
+              >
+                {Math.round(selectedElement.width)} × {Math.round(selectedElement.height)} px
+              </span>
+            )}
+
+          {/* Szybka zmiana koloru dla kształtów i kresek */}
+          {onUpdateSelectedColor &&
+            (selectedCount > 1 || selectedElement?.type === 'shape' || selectedElement?.type === 'stroke') && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingLeft: 6,
+                  paddingRight: 2,
+                  borderLeft: '1px solid rgba(255, 255, 255, 0.12)',
+                }}
+              >
+                {QUICK_SELECTION_COLORS.map((col) => {
+                  const isActiveColor =
+                    selectedCount === 1 &&
+                    selectedElement &&
+                    selectedElement.type !== 'image' &&
+                    selectedElement.color.toLowerCase() === col.toLowerCase();
+                  return (
+                    <button
+                      key={col}
+                      onClick={() => onUpdateSelectedColor(col)}
+                      title={`Zmień kolor na ${col}`}
+                      style={{
+                        width: 16,
+                        height: 16,
+                        borderRadius: '50%',
+                        backgroundColor: col,
+                        border: isActiveColor ? '2px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.35)',
+                        cursor: 'pointer',
+                        padding: 0,
+                        transform: isActiveColor ? 'scale(1.15)' : 'scale(1)',
+                        transition: 'transform 0.12s ease',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+          <div style={{ width: 1, height: 18, background: 'rgba(255, 255, 255, 0.12)' }} />
+
+          <button
+            className="glass-btn"
+            onClick={onRotateSelected}
+            title="Obróć o 90° (lub przeciągnij niebieski punkt u góry, by obrócić o dowolny kąt)"
+            style={{ padding: '5px 9px', fontSize: 12, gap: 5, borderRadius: 9 }}
+          >
+            <RotateCw size={14} color="#38bdf8" />
+            <span>Obróć 90°</span>
+          </button>
+
           <button
             className="glass-btn"
             onClick={onDuplicateSelected}
             title="Duplikuj element"
-            style={{ padding: '6px 10px', fontSize: 12, gap: 5 }}
+            style={{ padding: '5px 9px', fontSize: 12, gap: 5, borderRadius: 9 }}
           >
-            📋 <span>Duplikuj</span>
+            <Copy size={14} color="#cbd5e1" />
+            <span>Duplikuj</span>
           </button>
+
           <button
             className="glass-btn"
             onClick={onBringToFront}
             title="Przesuń na wierzch"
-            style={{ padding: '6px 10px', fontSize: 12 }}
+            style={{ padding: '5px 9px', fontSize: 12, gap: 4, borderRadius: 9 }}
           >
-            ⬆️ Na wierzch
+            <ArrowUp size={14} color="#cbd5e1" />
+            <span className="hidden-mobile">Na wierzch</span>
           </button>
+
           <button
             className="glass-btn"
             onClick={onSendToBack}
             title="Przesuń pod spód"
-            style={{ padding: '6px 10px', fontSize: 12 }}
+            style={{ padding: '5px 9px', fontSize: 12, gap: 4, borderRadius: 9 }}
           >
-            ⬇️ Pod spód
+            <ArrowDown size={14} color="#cbd5e1" />
+            <span className="hidden-mobile">Pod spód</span>
           </button>
+
+          <div style={{ width: 1, height: 18, background: 'rgba(255, 255, 255, 0.12)' }} />
+
           <button
             className="glass-btn"
             onClick={onDeleteSelected}
             title="Usuń obiekt"
-            style={{ padding: '6px 10px', fontSize: 12, color: '#f87171' }}
+            style={{
+              padding: '5px 10px',
+              fontSize: 12,
+              gap: 5,
+              borderRadius: 9,
+              color: '#fca5a5',
+              background: 'rgba(248, 113, 113, 0.14)',
+              border: '1px solid rgba(248, 113, 113, 0.25)',
+            }}
           >
-            🗑️ Usuń
+            <Trash2 size={14} />
+            <span>Usuń</span>
           </button>
         </div>
       )}

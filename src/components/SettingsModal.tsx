@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import {
   X,
   FileImage,
@@ -8,7 +8,6 @@ import {
   Smartphone,
   Grid,
   Palette,
-  Server,
 } from 'lucide-react';
 import type { BoardSettings, CanvasElement } from '../types';
 
@@ -21,6 +20,7 @@ interface SettingsModalProps {
   onExportSVG: () => void;
   onExportJSON: () => void;
   onImportJSON: (importedElements: CanvasElement[]) => void;
+  isTouchDevice: boolean;
 }
 
 const BG_PRESETS = [
@@ -39,13 +39,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onExportSVG,
   onExportJSON,
   onImportJSON,
+  isTouchDevice,
 }) => {
   const jsonInputRef = useRef<HTMLInputElement>(null);
-  const [customBroker, setCustomBroker] = useState<string>(() =>
-    typeof window !== 'undefined'
-      ? localStorage.getItem('whitevoid_custom_broker') || localStorage.getItem('infinity_custom_broker') || ''
-      : ''
-  );
 
   if (!isOpen) return null;
 
@@ -109,61 +105,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Wsparcie Rysika i Ochrona przed dłonią (Palm Rejection) */}
-        <div
-          style={{
-            background: 'rgba(56, 189, 248, 0.1)',
-            border: '1px solid rgba(56, 189, 248, 0.3)',
-            borderRadius: 14,
-            padding: 14,
-            marginBottom: 20,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20 }}>✍️</span>
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#f8fafc' }}>
-                  Ochrona przed dłonią (Palm Rejection)
-                </div>
-                <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                  Tylko rysik rysuje, dłoń przesuwa i powiększa tablicę
+        {/* Wsparcie Rysika i Ochrona przed dłonią (Palm Rejection) - tylko na urządzeniach dotykowych */}
+        {isTouchDevice && (
+          <div
+            style={{
+              background: 'rgba(56, 189, 248, 0.1)',
+              border: '1px solid rgba(56, 189, 248, 0.3)',
+              borderRadius: 14,
+              padding: 14,
+              marginBottom: 20,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 20 }}>✍️</span>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: '#f8fafc' }}>
+                    Ochrona przed dłonią (Palm Rejection)
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                    Tylko rysik rysuje, dłoń przesuwa i powiększa tablicę
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={boardSettings.palmRejection}
-                onChange={(e) => onUpdateSettings({ palmRejection: e.target.checked })}
-                style={{ opacity: 0, width: 0, height: 0 }}
-              />
-              <span
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  backgroundColor: boardSettings.palmRejection ? '#38bdf8' : '#334155',
-                  borderRadius: 24,
-                  transition: '0.2s',
-                }}
-              >
+              <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={boardSettings.palmRejection}
+                  onChange={(e) => onUpdateSettings({ palmRejection: e.target.checked })}
+                  style={{ opacity: 0, width: 0, height: 0 }}
+                />
                 <span
                   style={{
                     position: 'absolute',
-                    height: 18,
-                    width: 18,
-                    left: boardSettings.palmRejection ? 22 : 3,
-                    bottom: 3,
-                    backgroundColor: 'white',
-                    borderRadius: '50%',
+                    inset: 0,
+                    backgroundColor: boardSettings.palmRejection ? '#38bdf8' : '#334155',
+                    borderRadius: 24,
                     transition: '0.2s',
                   }}
-                />
-              </span>
-            </label>
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      height: 18,
+                      width: 18,
+                      left: boardSettings.palmRejection ? 22 : 3,
+                      bottom: 3,
+                      backgroundColor: 'white',
+                      borderRadius: '50%',
+                      transition: '0.2s',
+                    }}
+                  />
+                </span>
+              </label>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Tło tablicy */}
         <div style={{ marginBottom: 20 }}>
@@ -324,56 +322,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Serwer i Opóźnienie (Warszawa / Gdańsk / Europa) */}
-        <div style={{ marginTop: 18 }}>
-          <div
-            style={{
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              borderRadius: 12,
-              padding: '12px 14px',
-              fontSize: 12,
-              color: '#cbd5e1',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#38bdf8', fontWeight: 600, marginBottom: 4 }}>
-              <Server size={15} />
-              <span>Serwer Synchronizacji & Opóźnienie</span>
-            </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 8, lineHeight: 1.4 }}>
-              Aktywne serwery: <strong>HiveMQ & Mosquitto EU (~46ms RTT)</strong> — bezpośrednia trasa światłowodowa do Gdańska i Warszawy.
-            </div>
-            <div style={{ fontSize: 11, color: '#cbd5e1', marginBottom: 4 }}>
-              Własny broker MQTT (lokalny / serwer w Warszawie / Gdańsku / LAN):
-            </div>
-            <input
-              type="text"
-              placeholder="np. wss://moj-serwer.pl:8884/mqtt lub ws://192.168.1.50:9001"
-              value={customBroker}
-              onChange={(e) => {
-                const val = e.target.value;
-                setCustomBroker(val);
-                if (val.trim()) {
-                  localStorage.setItem('whitevoid_custom_broker', val.trim());
-                } else {
-                  localStorage.removeItem('whitevoid_custom_broker');
-                  localStorage.removeItem('infinity_custom_broker');
-                }
-              }}
-              style={{
-                width: '100%',
-                background: 'rgba(0, 0, 0, 0.35)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                borderRadius: 8,
-                padding: '7px 10px',
-                color: '#f8fafc',
-                fontSize: 11,
-                boxSizing: 'border-box',
-              }}
-            />
-          </div>
-        </div>
-
         {/* Numer wersji aplikacji w lewym dolnym rogu */}
         <div
           style={{
@@ -386,7 +334,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
-            Wersja: v2.5.9
+            Wersja: v2.5.10
           </span>
           <span style={{ fontSize: 11, color: '#475569' }}>
             WhiteVoid

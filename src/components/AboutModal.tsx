@@ -144,7 +144,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
                   borderRadius: 6,
                 }}
               >
-                v2.5.9
+                v2.5.10
               </span>
             </div>
             <p style={{ margin: 0, color: '#cbd5e1' }}>

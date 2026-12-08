@@ -49,8 +49,17 @@ import { PasswordPromptModal } from './components/PasswordPromptModal';
 import { OffscreenIndicators } from './components/OffscreenIndicators';
 import { AboutModal } from './components/AboutModal';
 
+function detectTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  const mobileUA = /Android|iPad|iPhone|iPod|Mobile|Tablet/i.test(navigator.userAgent);
+  const touchOnly = 'ontouchstart' in window && navigator.maxTouchPoints > 1 && !window.matchMedia('(pointer: fine)').matches;
+  return coarsePointer || mobileUA || touchOnly;
+}
+
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
 
   // Lobby active state (true only if URL has #room=... or user joined/created a lobby)
   const [isInLobby, setIsInLobby] = useState<boolean>(() => {
@@ -70,7 +79,7 @@ export const App: React.FC = () => {
       backgroundColor: '#ffffff', // Podstawowy tryb: biały
       gridType: 'lines',           // Podstawowy tryb: w kratkę
       gridSize: 32,
-      palmRejection: true,
+      palmRejection: detectTouchDevice(),
     };
   });
 
@@ -124,7 +133,7 @@ export const App: React.FC = () => {
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 4500);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2000);
   }, []);
 
   // Keep ref always up-to-date so networking callbacks can call it without stale closure
@@ -1017,8 +1026,9 @@ export const App: React.FC = () => {
     remoteCursors,
   ]);
 
-  // Auto Shape Detection & Hold-to-adjust (styl Starnote / Procreate)
+  // Auto Shape Detection & Hold-to-adjust (tylko dla długopisu, nigdy dla zakreślacza)
   const triggerAutoShapeSnap = (snapPointerWorldPos?: Point) => {
+    if (currentTool !== 'pen') return;
     setCurrentStroke((latestPoints) => {
       if (latestPoints.length < 5) return latestPoints;
       const detected = detectShape(latestPoints);
@@ -1328,7 +1338,7 @@ export const App: React.FC = () => {
       },
     });
 
-    if (autoShapeEnabled && (currentTool === 'pen' || currentTool === 'highlighter')) {
+    if (autoShapeEnabled && currentTool === 'pen') {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
       holdTimerRef.current = window.setTimeout(() => {
         triggerAutoShapeSnap(worldPos);
@@ -1484,22 +1494,58 @@ export const App: React.FC = () => {
             if (activeResizeHandle.includes('r')) newW = Math.max(20, initialBBox.width + dx);
             if (activeResizeHandle.includes('b')) newH = Math.max(20, initialBBox.height + dy);
             if (activeResizeHandle.includes('l')) {
-              const proposedW = initialBBox.width - dx;
-              if (proposedW > 20) {
-                newX = initialBBox.x + dx;
-                newW = proposedW;
-              }
+              newW = Math.max(20, initialBBox.width - dx);
+              newX = initialBBox.x + initialBBox.width - newW;
             }
             if (activeResizeHandle.includes('t')) {
-              const proposedH = initialBBox.height - dy;
-              if (proposedH > 20) {
-                newY = initialBBox.y + dy;
-                newH = proposedH;
+              newH = Math.max(20, initialBBox.height - dy);
+              newY = initialBBox.y + initialBBox.height - newH;
+            }
+
+            // Zachowanie proporcji podczas trzymania klawisza Shift
+            if (e.shiftKey && initialBBox.width > 0 && initialBBox.height > 0) {
+              const minScale = Math.max(20 / initialBBox.width, 20 / initialBBox.height);
+              const isCorner =
+                (activeResizeHandle.includes('l') || activeResizeHandle.includes('r')) &&
+                (activeResizeHandle.includes('t') || activeResizeHandle.includes('b'));
+
+              if (isCorner) {
+                const scaleW = newW / initialBBox.width;
+                const scaleH = newH / initialBBox.height;
+                const uniformScale = Math.max(
+                  minScale,
+                  Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH
+                );
+                newW = initialBBox.width * uniformScale;
+                newH = initialBBox.height * uniformScale;
+                newX = activeResizeHandle.includes('l')
+                  ? initialBBox.x + initialBBox.width - newW
+                  : initialBBox.x;
+                newY = activeResizeHandle.includes('t')
+                  ? initialBBox.y + initialBBox.height - newH
+                  : initialBBox.y;
+              } else if (activeResizeHandle === 'l' || activeResizeHandle === 'r') {
+                const uniformScale = Math.max(minScale, newW / initialBBox.width);
+                newW = initialBBox.width * uniformScale;
+                newH = initialBBox.height * uniformScale;
+                if (activeResizeHandle === 'l') {
+                  newX = initialBBox.x + initialBBox.width - newW;
+                }
+                newY = initialBBox.y + (initialBBox.height - newH) / 2;
+              } else if (activeResizeHandle === 't' || activeResizeHandle === 'b') {
+                const uniformScale = Math.max(minScale, newH / initialBBox.height);
+                newW = initialBBox.width * uniformScale;
+                newH = initialBBox.height * uniformScale;
+                if (activeResizeHandle === 't') {
+                  newY = initialBBox.y + initialBBox.height - newH;
+                }
+                newX = initialBBox.x + (initialBBox.width - newW) / 2;
               }
             }
 
-            // Proporcjonalne skalowanie wierzchołków wielokąta/trójkąta przy zmianie rozmiaru ramki
-            let newPoints = (el as ShapeElement).points;
+            // Proporcjonalne skalowanie wierzchołków względem stanu początkowego (bez kumulacji błędów)
+            const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) || el;
+            let newPoints = (initEl as ShapeElement).points;
             if (newPoints && initialBBox.width > 0 && initialBBox.height > 0) {
               const scaleX = newW / initialBBox.width;
               const scaleY = newH / initialBBox.height;
@@ -1821,7 +1867,7 @@ export const App: React.FC = () => {
         return [...prev, cleanPt];
       });
 
-      if (autoShapeEnabled && (currentTool === 'pen' || currentTool === 'highlighter')) {
+      if (autoShapeEnabled && currentTool === 'pen') {
         if (lastAnchorRef.current) {
           const distFromAnchor = Math.hypot(worldPos.x - lastAnchorRef.current.x, worldPos.y - lastAnchorRef.current.y);
           if (distFromAnchor > 16) {
@@ -2329,6 +2375,25 @@ export const App: React.FC = () => {
     networkManagerRef.current?.broadcast({ type: 'element_update', element: updated });
   };
 
+  const handleUpdateSelectedColor = (newColor: string) => {
+    if (selectedElementIds.length === 0) return;
+    const beforeList: CanvasElement[] = [];
+    const afterList: CanvasElement[] = [];
+    const nextElements = elements.map((el) => {
+      if (!selectedElementIds.includes(el.id) || el.type === 'image') return el;
+      beforeList.push(JSON.parse(JSON.stringify(el)));
+      const updated = { ...el, color: newColor };
+      afterList.push(updated);
+      return updated;
+    });
+    if (afterList.length === 0) return;
+    pushUndoAction({ type: 'modify', before: beforeList, after: afterList });
+    pushToHistory(nextElements);
+    afterList.forEach((el) => {
+      networkManagerRef.current?.broadcast({ type: 'element_update', element: el });
+    });
+  };
+
   // Universal high-definition image loader (minimum 720p HD)
   // Handles native mobile camera formats, EXIF, and prevents WebRTC disconnects
   const handleImageUpload = async (file: File) => {
@@ -2675,6 +2740,8 @@ export const App: React.FC = () => {
         connectedCount={connectedCount}
         selectedElementId={currentTool === 'select' && selectedElementIds.length > 0 ? selectedElementIds[0] : null}
         selectedElement={currentTool === 'select' && selectedElementIds.length === 1 ? elements.find((e) => e.id === selectedElementIds[0]) || null : null}
+        selectedCount={currentTool === 'select' ? selectedElementIds.length : 0}
+        isTouchDevice={isTouchDevice}
         onToolChange={(tool) => {
           if (snappedShape) finalizeCurrentSnappedShape();
           if (tool !== 'select') {
@@ -2709,6 +2776,7 @@ export const App: React.FC = () => {
         onBringToFront={handleBringToFront}
         onSendToBack={handleSendToBack}
         onUpdateCircleRadius={handleSetCircleRadius}
+        onUpdateSelectedColor={handleUpdateSelectedColor}
       />
 
       {isInLobby && (
@@ -2774,6 +2842,7 @@ export const App: React.FC = () => {
         onExportSVG={handleExportSVG}
         onExportJSON={handleExportJSON}
         onImportJSON={handleImportJSON}
+        isTouchDevice={isTouchDevice}
       />
 
       <AboutModal
@@ -2787,27 +2856,29 @@ export const App: React.FC = () => {
         onSubmit={handlePasswordSubmit}
       />
 
-      {/* Toast Notification */}
+      {/* Toast Notification (góra ekranu, zwięzły czas wyświetlania) */}
       {toastMessage && (
         <div
           style={{
             position: 'fixed',
-            bottom: '80px',
+            top: 'max(64px, calc(env(safe-area-inset-top) + 56px))',
             left: '50%',
             transform: 'translateX(-50%)',
-            background: 'rgba(15, 23, 42, 0.92)',
-            color: '#f1f5f9',
-            padding: '12px 22px',
-            borderRadius: '12px',
-            fontSize: '14px',
+            background: 'rgba(15, 23, 42, 0.9)',
+            color: '#f8fafc',
+            padding: '8px 18px',
+            borderRadius: '999px',
+            fontSize: '13px',
             fontWeight: 500,
-            boxShadow: '0 4px 24px rgba(0,0,0,0.3)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
             zIndex: 9999,
             pointerEvents: 'none',
-            backdropFilter: 'blur(8px)',
-            border: '1px solid rgba(255,255,255,0.1)',
+            backdropFilter: 'blur(12px)',
+            WebkitBackdropFilter: 'blur(12px)',
+            border: '1px solid rgba(56, 189, 248, 0.25)',
             maxWidth: '90vw',
             textAlign: 'center',
+            animation: 'toastSlideDown 0.18s ease-out',
           }}
         >
           {toastMessage}
