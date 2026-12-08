@@ -23,6 +23,7 @@ export type ShapeType =
   | 'curly_brace'
   | 'right_triangle'
   | 'angle_arc'
+  | 'angle'
   | 'parabola'
   | 'cube_3d'
   | 'cylinder_3d'

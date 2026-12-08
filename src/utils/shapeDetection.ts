@@ -308,6 +308,71 @@ export interface DetectedShapeResult {
   points?: Point[];
 }
 
+function detectOpenAngle(pts: Point[], bboxDiag: number): DetectedShapeResult | null {
+  if (pts.length < 4) return null;
+  const p0 = pts[0];
+  const pn = pts[pts.length - 1];
+
+  let cornerIdx = -1;
+  let maxDist = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = distanceToSegment(pts[i], p0, pn);
+    if (d > maxDist) {
+      maxDist = d;
+      cornerIdx = i;
+    }
+  }
+  if (cornerIdx <= 0 || cornerIdx >= pts.length - 1 || maxDist < Math.max(12, bboxDiag * 0.12)) {
+    return null;
+  }
+
+  const corner = pts[cornerIdx];
+  const arm1 = pts.slice(0, cornerIdx + 1);
+  const arm2 = pts.slice(cornerIdx);
+  const arm1Len = distance(p0, corner);
+  const arm2Len = distance(corner, pn);
+  if (arm1Len < 20 || arm2Len < 20) return null;
+
+  const cornerAngle = getVertexAngle(p0, corner, pn);
+  if (cornerAngle < 15 || cornerAngle > 164) return null;
+
+  let maxDev1 = 0;
+  for (const p of arm1) {
+    const d = distanceToSegment(p, p0, corner);
+    if (d > maxDev1) maxDev1 = d;
+  }
+  let maxDev2 = 0;
+  for (const p of arm2) {
+    const d = distanceToSegment(p, corner, pn);
+    if (d > maxDev2) maxDev2 = d;
+  }
+
+  if (
+    maxDev1 >= Math.max(14, arm1Len * 0.16) ||
+    pathLength(arm1) / Math.max(1, arm1Len) >= 1.22 ||
+    maxDev2 >= Math.max(14, arm2Len * 0.16) ||
+    pathLength(arm2) / Math.max(1, arm2Len) >= 1.22
+  ) {
+    return null;
+  }
+
+  // Nie przechwytuj strzałki rysowanej jednym pociągnięciem
+  if (cornerAngle < 55 && arm2Len < arm1Len * 0.40 && arm2Len < bboxDiag * 0.35) {
+    return null;
+  }
+
+  const verts = [p0, corner, pn];
+  const vbb = bboxFromPoints(verts);
+  return {
+    shapeType: 'angle',
+    x: vbb.minX,
+    y: vbb.minY,
+    width: vbb.width,
+    height: vbb.height,
+    points: verts,
+  };
+}
+
 export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
   if (rawPoints.length < 5) return null;
 
@@ -322,7 +387,7 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
   if (points.length < 5) return null;
 
   const totalLen = pathLength(points);
-  if (totalLen < 25) return null;
+  if (totalLen < 40) return null;
 
   let bb = bboxFromPoints(points);
   let bboxDiag = Math.hypot(bb.width, bb.height);
@@ -354,11 +419,24 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
   const pn = trimmedPoints[trimmedPoints.length - 1];
   const startEndDist = distance(p0, pn);
 
+  // Sprawdź otwarty kąt (dwa proste ramiona połączone w wierzchołku) przed testem domknięcia,
+  // aby ostry kąt (np. 25°-45°) nie został błędnie domknięty w trójkąt
+  if (!hasOvershoot) {
+    const preAngle = detectOpenAngle(trimmedPoints, bboxDiag);
+    if (preAngle && preAngle.points && preAngle.points.length >= 3) {
+      const arm1Len = distance(preAngle.points[0], preAngle.points[1]);
+      const arm2Len = distance(preAngle.points[1], preAngle.points[2]);
+      if (startEndDist > Math.max(24, Math.min(arm1Len, arm2Len) * 0.30)) {
+        return preAngle;
+      }
+    }
+  }
+
   const isClosed =
     hasOvershoot ||
     startEndDist < Math.max(45, bboxDiag * 0.35, totalLen * 0.28);
 
-  // 2. ŚCIEŻKA OTWARTA: Prosta Linia lub Strzałka
+  // 2. ŚCIEŻKA OTWARTA: Prosta Linia, Kąt (2 ramiona) lub Strzałka
   if (!isClosed) {
     let maxLineDist = 0;
     for (const p of trimmedPoints) {
@@ -380,6 +458,11 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
       };
     }
 
+    const openAngle = detectOpenAngle(trimmedPoints, bboxDiag);
+    if (openAngle) {
+      return openAngle;
+    }
+
     // Sprawdź grot strzałki
     const simp = rdp(trimmedPoints, bboxDiag * 0.08);
     if (simp.length >= 3 && simp.length <= 6) {
@@ -388,7 +471,11 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
       const pWing = simp[simp.length - 1];
       const stemDist = distance(pStemStart, pTip);
       const wingDist = distance(pTip, pWing);
-      if (stemDist > wingDist * 1.5 && wingDist < bboxDiag * 0.45) {
+      if (
+        getVertexAngle(pStemStart, pTip, pWing) < 62 &&
+        stemDist > wingDist * 2.0 &&
+        wingDist < bboxDiag * 0.45
+      ) {
         return {
           shapeType: 'arrow',
           x: Math.min(pStemStart.x, pTip.x),

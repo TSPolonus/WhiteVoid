@@ -446,6 +446,19 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
       ctx.stroke();
       break;
     }
+    case 'angle': {
+      if (shape.points && shape.points.length >= 3) {
+        ctx.moveTo(shape.points[0].x, shape.points[0].y);
+        ctx.lineTo(shape.points[1].x, shape.points[1].y);
+        ctx.lineTo(shape.points[2].x, shape.points[2].y);
+      } else {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + height);
+        ctx.lineTo(x + width, y + height);
+      }
+      ctx.stroke();
+      break;
+    }
     case 'arrow': {
       const p1 = shape.points && shape.points[0] ? shape.points[0] : { x, y };
       const p2 =

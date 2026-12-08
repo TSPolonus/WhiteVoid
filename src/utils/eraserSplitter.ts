@@ -492,6 +492,18 @@ export function shapeToPolylines(shape: ShapeElement): { polylines: Point[][]; i
     };
   }
 
+  if (shapeType === 'angle') {
+    const pts =
+      shape.points && shape.points.length >= 3
+        ? shape.points
+        : [
+            { x, y },
+            { x, y: y + height },
+            { x: x + width, y: y + height },
+          ];
+    return { polylines: [applyRot(pts)], isClosed: false };
+  }
+
   if (shapeType === 'parabola') {
     const pts: Point[] = [];
     const p0 = { x, y };

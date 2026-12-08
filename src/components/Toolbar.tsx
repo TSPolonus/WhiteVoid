@@ -268,6 +268,7 @@ const getShapePolishName = (shapeType: ShapeType): string => {
     case 'right_triangle':
       return 'Trójkąt prostokątny';
     case 'angle_arc':
+    case 'angle':
       return 'Kąt';
     case 'parabola':
       return 'Parabola';
