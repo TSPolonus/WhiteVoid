@@ -1,4 +1,4 @@
-export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'laser' | 'hand' | 'shape';
+export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'laser' | 'hand' | 'shape' | 'text';
 
 export type ShapeType =
   | 'rectangle'
@@ -97,7 +97,27 @@ export interface ImageElement {
   userId?: string;
 }
 
-export type CanvasElement = StrokeElement | ShapeElement | ImageElement;
+export type TextFontFamily = 'sans' | 'serif' | 'mono';
+
+export interface TextElement {
+  id: string;
+  type: 'text';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color: string;
+  fontSize: number;
+  fontFamily: TextFontFamily;
+  bold: boolean;
+  italic: boolean;
+  rotation?: number;
+  timestamp: number;
+  userId?: string;
+}
+
+export type CanvasElement = StrokeElement | ShapeElement | ImageElement | TextElement;
 
 export interface ViewportTransform {
   x: number;
@@ -133,6 +153,7 @@ export interface ToolSettings {
   shape: { color: string; size: number; polygonSides: number };
   laser: { color: string; size: number; duration: number };
   eraser: { mode: EraserMode; size: number };
+  text: { color: string; fontSize: number; fontFamily: TextFontFamily; bold: boolean; italic: boolean };
 }
 
 export interface BoardSettings {

@@ -6,6 +6,8 @@ import type {
   StrokeElement,
   ShapeElement,
   ImageElement,
+  TextElement,
+  TextFontFamily,
   ViewportTransform,
   Point,
   BoardSettings,
@@ -16,10 +18,14 @@ import type {
 } from './types';
 import {
   screenToWorld,
+  worldToScreen,
   drawGrid,
   drawStroke,
   drawShape,
   drawImageElement,
+  drawTextElement,
+  measureTextDimensions,
+  resolveTextFontStack,
   drawLaserTrails,
   drawSelectionBox,
   drawMarqueeBox,
@@ -93,6 +99,7 @@ export const App: React.FC = () => {
     shape: { color: '#2563eb', size: 3, polygonSides: 5 },
     laser: { color: '#f43f5e', size: 8, duration: 2400 },
     eraser: { mode: 'brush', size: 28 },
+    text: { color: '#0f172a', fontSize: 24, fontFamily: 'sans', bold: false, italic: false },
   });
 
   // Canvas elements state
@@ -111,6 +118,32 @@ export const App: React.FC = () => {
   const [currentShape, setCurrentShape] = useState<ShapeType>('rectangle');
   const [autoShapeEnabled, setAutoShapeEnabled] = useState<boolean>(true);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState<boolean>(false);
+
+  // Inline keyboard text editor state
+  const [editingText, setEditingText] = useState<{
+    id: string | null;
+    x: number;
+    y: number;
+    value: string;
+    color: string;
+    fontSize: number;
+    fontFamily: TextFontFamily;
+    bold: boolean;
+    italic: boolean;
+    rotation?: number;
+  } | null>(null);
+  const editingTextRef = useRef(editingText);
+  editingTextRef.current = editingText;
+  const textAreaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (editingText) {
+      const id = window.requestAnimationFrame(() => {
+        textAreaRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [editingText?.id, editingText?.x, editingText?.y]);
 
   // Multi-element selection state
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
@@ -235,6 +268,83 @@ export const App: React.FC = () => {
     setElements(newElements);
     setUndoRevision((r) => r + 1);
   }, []);
+
+  // Zatwierdzenie aktualnie edytowanego tekstu na tablicę
+  const commitEditingText = useCallback(() => {
+    const current = editingTextRef.current;
+    if (!current) return;
+    const trimmed = current.value.trimEnd();
+    const hasContent = current.value.trim().length > 0;
+
+    if (current.id) {
+      const existing = elementsRef.current.find((el) => el.id === current.id);
+      if (existing && existing.type === 'text') {
+        if (!hasContent) {
+          pushUndoAction({ type: 'delete', elements: [existing] });
+          const next = elementsRef.current.filter((el) => el.id !== current.id);
+          pushToHistory(next);
+          networkManagerRef.current?.broadcast({ type: 'element_delete', id: current.id });
+        } else {
+          const dims = measureTextDimensions(
+            trimmed,
+            current.fontSize,
+            current.fontFamily,
+            current.bold,
+            current.italic
+          );
+          const beforeSnap: TextElement = JSON.parse(JSON.stringify(existing));
+          const updated: TextElement = {
+            ...existing,
+            text: trimmed,
+            color: current.color,
+            fontSize: current.fontSize,
+            fontFamily: current.fontFamily,
+            bold: current.bold,
+            italic: current.italic,
+            width: dims.width,
+            height: dims.height,
+            timestamp: Date.now(),
+          };
+          pushUndoAction({ type: 'modify', before: [beforeSnap], after: [updated] });
+          const next = elementsRef.current.map((el) => (el.id === current.id ? updated : el));
+          pushToHistory(next);
+          networkManagerRef.current?.broadcast({ type: 'element_update', element: updated });
+        }
+      }
+    } else if (hasContent) {
+      const dims = measureTextDimensions(
+        trimmed,
+        current.fontSize,
+        current.fontFamily,
+        current.bold,
+        current.italic
+      );
+      const newTextEl: TextElement = {
+        id: 'text_' + Math.random().toString(36).substring(2, 9),
+        type: 'text',
+        x: current.x,
+        y: current.y,
+        width: dims.width,
+        height: dims.height,
+        text: trimmed,
+        color: current.color,
+        fontSize: current.fontSize,
+        fontFamily: current.fontFamily,
+        bold: current.bold,
+        italic: current.italic,
+        rotation: 0,
+        timestamp: Date.now(),
+        userId: networkManagerRef.current?.getUserId() || 'me',
+      };
+      pushUndoAction({ type: 'add', elements: [newTextEl] });
+      const next = [...elementsRef.current, newTextEl];
+      pushToHistory(next);
+      networkManagerRef.current?.broadcast({ type: 'element_add', element: newTextEl });
+    }
+
+    editingTextRef.current = null;
+    setEditingText(null);
+  }, [pushUndoAction, pushToHistory]);
 
   const updateSnappedShape = useCallback(
     (nextOrUpdater: ShapeElement | null | ((prev: ShapeElement | null) => ShapeElement | null)) => {
@@ -872,6 +982,19 @@ export const App: React.FC = () => {
           erasedImageIdsRef.current.add(el.id);
         }
         nextElements.push(el);
+      } else if (el.type === 'text') {
+        const bbox = { minX: el.x, minY: el.y, maxX: el.x + el.width, maxY: el.y + el.height };
+        const distSq = (px: number, py: number) => {
+          const cx = Math.max(bbox.minX, Math.min(px, bbox.maxX));
+          const cy = Math.max(bbox.minY, Math.min(py, bbox.maxY));
+          return (px - cx) ** 2 + (py - cy) ** 2;
+        };
+        const r2 = (radius + 2) ** 2;
+        if (distSq(prevPt.x, prevPt.y) <= r2 || distSq(currPt.x, currPt.y) <= r2) {
+          vectorChanged = true;
+        } else {
+          nextElements.push(el);
+        }
       }
     }
 
@@ -936,6 +1059,9 @@ export const App: React.FC = () => {
           drawShape(ctx, el);
         } else if (el.type === 'image') {
           drawImageElement(ctx, el, imageCacheRef.current);
+        } else if (el.type === 'text') {
+          if (editingText?.id === el.id) continue;
+          drawTextElement(ctx, el);
         }
       }
 
@@ -1037,6 +1163,7 @@ export const App: React.FC = () => {
     isMarqueeSelecting,
     marqueeBox,
     remoteCursors,
+    editingText,
   ]);
 
   // Auto Shape Detection & Hold-to-adjust (tylko dla długopisu, nigdy dla zakreślacza)
@@ -1341,6 +1468,72 @@ export const App: React.FC = () => {
       return;
     }
 
+    // 7.5 Text Tool (pisanie na klawiaturze)
+    if (currentTool === 'text') {
+      const hitText = elementsRef.current
+        .slice()
+        .reverse()
+        .find((el): el is TextElement => el.type === 'text' && isPointInsideElement(worldPos, el));
+
+      const wasEditing = editingTextRef.current;
+      if (wasEditing) {
+        const hadContent = wasEditing.value.trim().length > 0;
+        commitEditingText();
+        if (hitText && hitText.id !== wasEditing.id) {
+          setEditingText({
+            id: hitText.id,
+            x: hitText.x,
+            y: hitText.y,
+            value: hitText.text,
+            color: hitText.color,
+            fontSize: hitText.fontSize,
+            fontFamily: hitText.fontFamily,
+            bold: hitText.bold,
+            italic: hitText.italic,
+            rotation: hitText.rotation,
+          });
+          return;
+        }
+        if (hadContent && !hitText) {
+          return;
+        }
+      }
+
+      if (hitText) {
+        setEditingText({
+          id: hitText.id,
+          x: hitText.x,
+          y: hitText.y,
+          value: hitText.text,
+          color: hitText.color,
+          fontSize: hitText.fontSize,
+          fontFamily: hitText.fontFamily,
+          bold: hitText.bold,
+          italic: hitText.italic,
+          rotation: hitText.rotation,
+        });
+      } else {
+        setEditingText({
+          id: null,
+          x: worldPos.x,
+          y: worldPos.y,
+          value: '',
+          color: toolSettings.text.color,
+          fontSize: toolSettings.text.fontSize,
+          fontFamily: toolSettings.text.fontFamily,
+          bold: toolSettings.text.bold,
+          italic: toolSettings.text.italic,
+          rotation: 0,
+        });
+      }
+      return;
+    }
+
+    // Jeśli aktywna była edycja tekstu i kliknięto mając inne narzędzie — najpierw zapisz tekst
+    if (editingTextRef.current) {
+      commitEditingText();
+    }
+
     // 8. Drawing Tools (Pen, Highlighter, Shape)
     setIsDrawing(true);
     setCurrentStroke([worldPos]);
@@ -1507,6 +1700,47 @@ export const App: React.FC = () => {
             }
           }
 
+          if (el.type === 'text') {
+            const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) as
+              | TextElement
+              | undefined;
+            const origEl = initEl || el;
+            let newW = initialBBox.width;
+            let newH = initialBBox.height;
+            if (activeResizeHandle.includes('r')) newW = Math.max(30, initialBBox.width + dx);
+            if (activeResizeHandle.includes('l')) newW = Math.max(30, initialBBox.width - dx);
+            if (activeResizeHandle.includes('b')) newH = Math.max(20, initialBBox.height + dy);
+            if (activeResizeHandle.includes('t')) newH = Math.max(20, initialBBox.height - dy);
+
+            const scaleW = initialBBox.width > 0 ? newW / initialBBox.width : 1;
+            const scaleH = initialBBox.height > 0 ? newH / initialBBox.height : 1;
+            const uniformScale =
+              activeResizeHandle === 'l' || activeResizeHandle === 'r'
+                ? scaleW
+                : activeResizeHandle === 't' || activeResizeHandle === 'b'
+                  ? scaleH
+                  : Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)
+                    ? scaleW
+                    : scaleH;
+            const nextFontSize = Math.max(10, Math.min(240, origEl.fontSize * uniformScale));
+            const dims = measureTextDimensions(el.text, nextFontSize, el.fontFamily, el.bold, el.italic);
+            const newX = activeResizeHandle.includes('l')
+              ? initialBBox.x + initialBBox.width - dims.width
+              : initialBBox.x;
+            const newY = activeResizeHandle.includes('t')
+              ? initialBBox.y + initialBBox.height - dims.height
+              : initialBBox.y;
+
+            return {
+              ...el,
+              x: newX,
+              y: newY,
+              fontSize: nextFontSize,
+              width: dims.width,
+              height: dims.height,
+            };
+          }
+
           if (el.type === 'shape' || el.type === 'image') {
             let newX = initialBBox.x;
             let newY = initialBBox.y;
@@ -1602,7 +1836,7 @@ export const App: React.FC = () => {
             strokeInitialPoints.has(el.id);
           if (!isSelected) return el;
 
-          if (el.type === 'shape' || el.type === 'image') {
+          if (el.type === 'shape' || el.type === 'image' || el.type === 'text') {
             // Use absolute offset from fixed dragStart → no drift
             const initPos = elementInitialPositions.get(el.id);
             if (!initPos) return el;
@@ -2290,6 +2524,13 @@ export const App: React.FC = () => {
           imageCacheRef.current.set(clonedImg.id, imageCacheRef.current.get(target.id)!);
         }
         clonedList.push(clonedImg);
+      } else if (target.type === 'text') {
+        clonedList.push({
+          ...target,
+          id: 'text_' + Math.random().toString(36).substring(2, 9),
+          x: target.x + offset,
+          y: target.y + offset,
+        });
       } else {
         clonedList.push({
           ...target,
@@ -2597,6 +2838,15 @@ export const App: React.FC = () => {
             svgContent += `<path d="${d}" fill="none" stroke="${el.color}" stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />\n`;
           }
         }
+      } else if (el.type === 'text') {
+        const lines = el.text.split('\n');
+        const lineHeight = el.fontSize * 1.35;
+        const escapeXml = (s: string) =>
+          s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const tspans = lines
+          .map((line, idx) => `<tspan x="${el.x + 6}" y="${el.y + 3 + el.fontSize + idx * lineHeight}">${escapeXml(line)}</tspan>`)
+          .join('');
+        svgContent += `<text fill="${el.color}" font-size="${el.fontSize}" font-weight="${el.bold ? 'bold' : 'normal'}" font-style="${el.italic ? 'italic' : 'normal'}">${tspans}</text>\n`;
       }
     }
 
@@ -2694,6 +2944,39 @@ export const App: React.FC = () => {
         ...settings,
       },
     }));
+    if (tool === 'text' && editingTextRef.current) {
+      const textUpdates = settings as Partial<ToolSettings['text']>;
+      setEditingText((prev) => (prev ? { ...prev, ...textUpdates } : null));
+    }
+  };
+
+  const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const worldPos = screenToWorld(e.clientX - rect.left, e.clientY - rect.top, transform);
+    const hitText = elementsRef.current
+      .slice()
+      .reverse()
+      .find((el): el is TextElement => el.type === 'text' && isPointInsideElement(worldPos, el));
+    if (hitText) {
+      commitEditingText();
+      setSelectedElementIds([]);
+      setActiveResizeHandle(null);
+      setCurrentTool('text');
+      setEditingText({
+        id: hitText.id,
+        x: hitText.x,
+        y: hitText.y,
+        value: hitText.text,
+        color: hitText.color,
+        fontSize: hitText.fontSize,
+        fontFamily: hitText.fontFamily,
+        bold: hitText.bold,
+        italic: hitText.italic,
+        rotation: hitText.rotation,
+      });
+    }
   };
 
   return (
@@ -2708,6 +2991,7 @@ export const App: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onDoubleClick={handleCanvasDoubleClick}
         onWheel={handleWheel}
         style={{
           width: '100%',
@@ -2718,6 +3002,8 @@ export const App: React.FC = () => {
               ? 'grab'
               : activeResizeHandle
               ? 'crosshair'
+              : currentTool === 'text'
+              ? 'text'
               : currentTool === 'laser'
               ? 'crosshair'
               : currentTool === 'eraser'
@@ -2728,6 +3014,94 @@ export const App: React.FC = () => {
           touchAction: 'none',
         }}
       />
+
+      {/* Inline Keyboard Text Editor Overlay */}
+      {editingText && (() => {
+        const screenPos = worldToScreen(editingText.x, editingText.y, transform);
+        const dims = measureTextDimensions(
+          editingText.value,
+          editingText.fontSize,
+          editingText.fontFamily,
+          editingText.bold,
+          editingText.italic
+        );
+        const scaledFontSize = editingText.fontSize * transform.scale;
+        const scaledWidth = Math.max(140, dims.width * transform.scale + 24);
+        const scaledHeight = Math.max(scaledFontSize * 1.45 + 10, dims.height * transform.scale + 6);
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              left: screenPos.x,
+              top: screenPos.y,
+              zIndex: 45,
+              transform: editingText.rotation ? `rotate(${editingText.rotation}deg)` : undefined,
+              transformOrigin: 'center center',
+            }}
+          >
+            <textarea
+              ref={textAreaRef}
+              value={editingText.value}
+              placeholder="Wpisz tekst..."
+              onChange={(e) => {
+                const val = e.target.value;
+                setEditingText((prev) => (prev ? { ...prev, value: val } : null));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  commitEditingText();
+                } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  commitEditingText();
+                }
+              }}
+              style={{
+                minWidth: scaledWidth,
+                width: scaledWidth,
+                minHeight: scaledHeight,
+                height: scaledHeight,
+                padding: `${3 * transform.scale}px ${6 * transform.scale}px`,
+                margin: 0,
+                background: 'rgba(15, 23, 42, 0.14)',
+                border: '1.5px dashed #38bdf8',
+                borderRadius: 6,
+                outline: 'none',
+                resize: 'none',
+                overflow: 'hidden',
+                whiteSpace: 'pre',
+                color: editingText.color,
+                fontSize: `${scaledFontSize}px`,
+                lineHeight: 1.35,
+                fontFamily: resolveTextFontStack(editingText.fontFamily),
+                fontWeight: editingText.bold ? 'bold' : 'normal',
+                fontStyle: editingText.italic ? 'italic' : 'normal',
+                boxSizing: 'border-box',
+              }}
+            />
+            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+              <button
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={commitEditingText}
+                style={{
+                  background: '#0ea5e9',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 8,
+                  padding: '3px 10px',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+                }}
+                title="Zatwierdź tekst (Ctrl+Enter lub kliknij obok)"
+              >
+                Gotowe ✓
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Rotation Angle Tooltip */}
       {activeRotationAngle !== null && (
@@ -2820,6 +3194,7 @@ export const App: React.FC = () => {
         selectedCount={currentTool === 'select' ? selectedElementIds.length : 0}
         isTouchDevice={isTouchDevice}
         onToolChange={(tool) => {
+          commitEditingText();
           autoReturnToPenFromSelectRef.current = false;
           if (snappedShape) finalizeCurrentSnappedShape();
           if (tool !== 'select') {

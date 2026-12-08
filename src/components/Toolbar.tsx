@@ -40,6 +40,9 @@ import {
   ArrowDown,
   Plus,
   Calculator,
+  Type,
+  Bold,
+  Italic,
 } from 'lucide-react';
 import type { Tool, ShapeType, BoardSettings, ToolSettings, CanvasElement } from '../types';
 
@@ -386,7 +389,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       setShowSubMenu(showSubMenu === tool ? null : tool);
     } else {
       onToolChange(tool);
-      if (['pen', 'highlighter', 'shape', 'eraser', 'laser'].includes(tool)) {
+      if (['pen', 'highlighter', 'shape', 'eraser', 'laser', 'text'].includes(tool)) {
         setShowSubMenu(tool);
       } else {
         setShowSubMenu(null);
@@ -669,11 +672,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               ? `${selectedCount} zaznaczonych`
               : selectedElement?.type === 'image'
                 ? 'Obrazek'
-                : selectedElement?.type === 'stroke'
-                  ? 'Kreska'
-                  : selectedElement?.type === 'shape'
-                    ? getShapePolishName(selectedElement.shapeType)
-                    : 'Obiekt'}
+                : selectedElement?.type === 'text'
+                  ? 'Tekst'
+                  : selectedElement?.type === 'stroke'
+                    ? 'Kreska'
+                    : selectedElement?.type === 'shape'
+                      ? getShapePolishName(selectedElement.shapeType)
+                      : 'Obiekt'}
           </span>
 
           {/* Promień dla okręgu lub wymiary dla pozostałych kształtów/obrazków */}
@@ -749,9 +754,29 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               </span>
             )}
 
-          {/* Szybka zmiana koloru dla kształtów i kresek */}
+          {selectedCount === 1 && selectedElement?.type === 'text' && (
+            <span
+              style={{
+                fontSize: 11,
+                color: '#cbd5e1',
+                background: 'rgba(255, 255, 255, 0.06)',
+                padding: '4px 8px',
+                borderRadius: 7,
+                fontWeight: 500,
+                whiteSpace: 'nowrap',
+              }}
+              title="Rozmiar czcionki"
+            >
+              {Math.round(selectedElement.fontSize)} px
+            </span>
+          )}
+
+          {/* Szybka zmiana koloru dla kształtów, kresek i tekstu */}
           {onUpdateSelectedColor &&
-            (selectedCount > 1 || selectedElement?.type === 'shape' || selectedElement?.type === 'stroke') && (
+            (selectedCount > 1 ||
+              selectedElement?.type === 'shape' ||
+              selectedElement?.type === 'stroke' ||
+              selectedElement?.type === 'text') && (
               <div
                 style={{
                   display: 'flex',
@@ -1296,6 +1321,143 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </div>
         )}
 
+        {/* Text Settings Popover */}
+        {showSubMenu === 'text' && currentTool === 'text' && (
+          <div
+            className="glass-panel"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '8px 14px',
+              borderRadius: 16,
+              boxShadow: '0 8px 30px rgba(0, 0, 0, 0.5)',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
+            <span style={{ fontSize: 11, color: '#38bdf8', fontWeight: 700 }}>Tekst:</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              {PEN_COLORS.map((c) => (
+                <button
+                  key={c}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onUpdateToolSetting('text', { color: c })}
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: '50%',
+                    backgroundColor: c,
+                    border: toolSettings.text.color === c ? '2px solid #38bdf8' : '2px solid rgba(255,255,255,0.2)',
+                    cursor: 'pointer',
+                    transform: toolSettings.text.color === c ? 'scale(1.18)' : 'scale(1)',
+                    transition: 'all 0.15s ease',
+                  }}
+                  title={c}
+                />
+              ))}
+
+              <label
+                onMouseDown={(e) => e.preventDefault()}
+                style={{
+                  position: 'relative',
+                  width: 20,
+                  height: 20,
+                  borderRadius: '50%',
+                  background: 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)',
+                  cursor: 'pointer',
+                  border: '2px solid rgba(255,255,255,0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title="Własny kolor tekstu"
+              >
+                <input
+                  type="color"
+                  value={toolSettings.text.color}
+                  onChange={(e) => onUpdateToolSetting('text', { color: e.target.value })}
+                  style={{ opacity: 0, position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'pointer' }}
+                />
+              </label>
+            </div>
+
+            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.15)' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 11, color: '#94a3b8' }}>Rozmiar:</span>
+              <input
+                type="range"
+                min="14"
+                max="72"
+                className="pretty-slider"
+                value={toolSettings.text.fontSize}
+                onChange={(e) => onUpdateToolSetting('text', { fontSize: Number(e.target.value) })}
+                style={{ width: 70 }}
+              />
+              <span style={{ fontSize: 11, color: '#f8fafc', fontWeight: 600, minWidth: 32 }}>
+                {toolSettings.text.fontSize}px
+              </span>
+            </div>
+
+            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.15)' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                className={`glass-btn ${toolSettings.text.bold ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onUpdateToolSetting('text', { bold: !toolSettings.text.bold })}
+                title="Pogrubienie"
+                style={{ width: 28, height: 28 }}
+              >
+                <Bold size={14} />
+              </button>
+              <button
+                className={`glass-btn ${toolSettings.text.italic ? 'active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onUpdateToolSetting('text', { italic: !toolSettings.text.italic })}
+                title="Kursywa"
+                style={{ width: 28, height: 28 }}
+              >
+                <Italic size={14} />
+              </button>
+            </div>
+
+            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.15)' }} />
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {(
+                [
+                  { id: 'sans', label: 'Sans' },
+                  { id: 'serif', label: 'Serif' },
+                  { id: 'mono', label: 'Mono' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  className={`glass-btn ${toolSettings.text.fontFamily === f.id ? 'active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onUpdateToolSetting('text', { fontFamily: f.id })}
+                  title={`Czcionka ${f.label}`}
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily:
+                      f.id === 'serif'
+                        ? 'Georgia, serif'
+                        : f.id === 'mono'
+                          ? 'Consolas, monospace'
+                          : 'inherit',
+                  }}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Primary Floating Toolbar */}
         <div
           className="glass-panel"
@@ -1415,40 +1577,26 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             {renderShapeIcon(currentShape, 18)}
           </button>
 
-          {/* Wstawianie zdjęcia — rozdzielony label i input z id dla 100% kompatybilności z Huawei, Android i iOS */}
-          <label
-            htmlFor="whiteboard-image-file-input"
-            className="glass-btn"
-            title="Wstaw zdjęcie z galerii lub aparatu"
-            style={{
-              width: 38,
-              height: 38,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+          <button
+            className={`glass-btn ${currentTool === 'text' ? 'active' : ''}`}
+            onClick={() => handleToolClick('text')}
+            title="Tekst (pisanie na klawiaturze)"
+            style={{ width: 38, height: 38, position: 'relative' }}
           >
-            <ImageIcon size={18} />
-          </label>
-          <input
-            id="whiteboard-image-file-input"
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            tabIndex={-1}
-            aria-hidden="true"
-            style={{
-              position: 'fixed',
-              top: -9999,
-              left: -9999,
-              width: 1,
-              height: 1,
-              opacity: 0,
-              pointerEvents: 'none',
-            }}
-            onChange={handleFileChange}
-          />
+            <Type size={18} />
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 3,
+                right: 3,
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                backgroundColor: toolSettings.text.color,
+                border: '1px solid rgba(255,255,255,0.6)',
+              }}
+            />
+          </button>
 
           <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
 
@@ -1483,6 +1631,41 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               <Calculator size={18} />
             </button>
           )}
+
+          {/* Wstawianie zdjęcia — zaraz obok kalkulatora po prawo (rozdzielony label i input dla kompatybilności z mobile) */}
+          <label
+            htmlFor="whiteboard-image-file-input"
+            className="glass-btn"
+            title="Wstaw zdjęcie z galerii lub aparatu"
+            style={{
+              width: 38,
+              height: 38,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ImageIcon size={18} />
+          </label>
+          <input
+            id="whiteboard-image-file-input"
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            tabIndex={-1}
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              top: -9999,
+              left: -9999,
+              width: 1,
+              height: 1,
+              opacity: 0,
+              pointerEvents: 'none',
+            }}
+            onChange={handleFileChange}
+          />
 
           <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
 

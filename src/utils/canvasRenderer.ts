@@ -3,6 +3,8 @@ import type {
   StrokeElement,
   ShapeElement,
   ImageElement,
+  TextElement,
+  TextFontFamily,
   ViewportTransform,
   LaserPoint,
   RemoteCursor,
@@ -937,6 +939,74 @@ export function drawImageElement(
   ctx.restore();
 }
 
+export function resolveTextFontStack(fontFamily: TextFontFamily): string {
+  switch (fontFamily) {
+    case 'serif':
+      return 'Georgia, "Times New Roman", serif';
+    case 'mono':
+      return '"JetBrains Mono", "Fira Code", Consolas, monospace';
+    case 'sans':
+    default:
+      return '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
+  }
+}
+
+export function measureTextDimensions(
+  text: string,
+  fontSize: number,
+  fontFamily: TextFontFamily,
+  bold: boolean,
+  italic: boolean
+): { width: number; height: number } {
+  const safeFontSize = Math.max(8, fontSize || 24);
+  const lineHeight = safeFontSize * 1.35;
+  const lines = (text || ' ').split('\n');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  let maxWidth = 0;
+  if (ctx) {
+    const fontStyle = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${safeFontSize}px ${resolveTextFontStack(fontFamily)}`;
+    ctx.font = fontStyle;
+    for (const line of lines) {
+      const m = ctx.measureText(line || ' ');
+      if (m.width > maxWidth) maxWidth = m.width;
+    }
+  } else {
+    for (const line of lines) {
+      maxWidth = Math.max(maxWidth, line.length * safeFontSize * 0.6);
+    }
+  }
+  return {
+    width: Math.max(40, Math.ceil(maxWidth) + 12),
+    height: Math.max(Math.ceil(lineHeight) + 6, Math.ceil(lines.length * lineHeight) + 6),
+  };
+}
+
+export function drawTextElement(ctx: CanvasRenderingContext2D, textEl: TextElement) {
+  if (!textEl.text) return;
+  ctx.save();
+  const rotation = textEl.rotation || 0;
+  if (rotation !== 0) {
+    const cx = textEl.x + textEl.width / 2;
+    const cy = textEl.y + textEl.height / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
+  const safeFontSize = Math.max(8, textEl.fontSize || 24);
+  const lineHeight = safeFontSize * 1.35;
+  const fontStack = resolveTextFontStack(textEl.fontFamily);
+  ctx.font = `${textEl.italic ? 'italic ' : ''}${textEl.bold ? 'bold ' : ''}${safeFontSize}px ${fontStack}`;
+  ctx.fillStyle = textEl.color || '#ffffff';
+  ctx.textBaseline = 'top';
+
+  const lines = textEl.text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], textEl.x + 6, textEl.y + 3 + i * lineHeight);
+  }
+  ctx.restore();
+}
+
 // Synchronized, Smooth, Ultra-Vivid Laser Beam (Gładka wstęga neonowa bez kropek)
 export function drawLaserTrails(
   ctx: CanvasRenderingContext2D,
@@ -1584,7 +1654,7 @@ export function getElementBBox(element: CanvasElement): {
       maxX: Math.max(element.x, element.x + element.width),
       maxY: Math.max(element.y, element.y + element.height),
     };
-  } else if (element.type === 'image') {
+  } else if (element.type === 'image' || element.type === 'text') {
     return {
       minX: element.x,
       minY: element.y,
@@ -1608,7 +1678,7 @@ export function isPointInsideElement(point: Point, element: CanvasElement): bool
     return false;
   }
 
-  if (element.type === 'image' || element.type === 'shape') {
+  if (element.type === 'image' || element.type === 'shape' || element.type === 'text') {
     return true;
   }
 

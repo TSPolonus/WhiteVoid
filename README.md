@@ -29,8 +29,9 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 - **Gotowe kształty i symbole matematyczne:**
   - *Podstawowe:* prostokąt, koło/elipsa, trójkąt, romb, gwiazda, sześciokąt, serce, dymek, linia prosta, strzałka, strzałka obustronna oraz **wielokąt foremny o dowolnej liczbie boków ($N$)**.
   - *Matematyczne:* **układ współrzędnych 2D**, **układ współrzędnych 2D z siatką kratkową**, **oś liczbowa**, **klamra do układów równań (`{`)**, **trójkąt prostokątny ($90^\circ$)**, **kąt z łukiem**, **parabola** oraz bryły 3D (**sześcian / prostopadłościan 3D** i **walec 3D** z przerywanymi krawędziami niewidocznymi).
+- **Tekst (pisanie na klawiaturze):** bezpośrednie wpisywanie i edycja wieloliniowego tekstu w dowolnym miejscu tablicy (podwójne kliknięcie otwiera istniejący tekst do edycji) z wyborem koloru, rozmiaru czcionki (`14–72px`), pogrubienia, kursywy oraz kroju pisma (`Sans`, `Serif`, `Mono`).
 - **Wskaźnik laserowy (Laser Pointer):** gładka, świecąca smuga do wskazywania elementów podczas prezentacji na żywo, która automatycznie zanika po określonym czasie.
-- **Obrazy:** wstawianie grafik z dysku, aparatu, ze schowka (`Ctrl+V`) lub metodą przeciągnij i upuść.
+- **Obrazy:** wstawianie grafik z dysku lub aparatu (przycisk umieszczony w pasku narzędzi zaraz po prawej stronie kalkulatora), ze schowka (`Ctrl+V`) lub metodą przeciągnij i upuść.
 - **Wbudowany kalkulator (Prosty i Naukowy):** otwierany z paska narzędzi jako pływające okno wewnątrz tablicy, które można swobodnie przesuwać oraz powiększać/zmniejszać krawędziami i narożnikiem:
   - *Tryb Prosty:* klasyczne działania arytmetyczne, procenty, zmiana znaku, pamięć (`MC`, `MR`, `M+`, `M−`), kopiowanie wyniku i historia obliczeń.
   - *Tryb Naukowy (rozszerzony, funkcje jak w Photomath bez dodawania zdjęć):*
