@@ -18,15 +18,24 @@ import {
   Eye,
   EyeOff,
   Circle as CircleIcon,
+  Maximize2,
+  Minimize2,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   evaluateExpression,
   solveSingleVariableEquation,
   solveEquationSystem,
   analyzeFunction,
+  findFunctionIntersections,
+  parseCircleEquation,
   primeFactorization,
   gcdWithSteps,
   simplifyFractionPair,
+  decimalToFraction,
   formatNumber,
   type AngleMode,
 } from '../utils/mathEngine';
@@ -54,14 +63,10 @@ interface FuncPlotItem {
 interface CirclePlotItem {
   id: string;
   name: string;
+  expr: string;
+  hasEmpty: boolean;
   color: string;
   visible: boolean;
-  a: string;
-  b: string;
-  r: string;
-  d: string;
-  e: string;
-  f: string;
 }
 
 const CURVE_PALETTE = ['#38bdf8', '#f43f5e', '#22c55e', '#f59e0b', '#c084fc'];
@@ -480,7 +485,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     });
   };
 
-  // ==================== STAN ZAKŁADKI FUNKCJE f(x) (WIELE FUNKCJI + OKO) ====================
+  // ==================== STAN ZAKŁADKI FUNKCJE f(x) (WIELE FUNKCJI + OKO + POWIĘKSZANIE + PRZECIĘCIA) ====================
   const [funcItems, setFuncItems] = useState<FuncPlotItem[]>([
     { id: 'fn_1', name: 'f', expr: 'x^2 - 4', hasEmpty: false, color: CURVE_PALETTE[0], visible: true },
   ]);
@@ -488,7 +493,21 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
   const [funcX0, setFuncX0] = useState<string>('2');
   const [funcMin, setFuncMin] = useState<string>('-5');
   const [funcMax, setFuncMax] = useState<string>('5');
+  const [funcAutoY, setFuncAutoY] = useState<boolean>(true);
+  const [funcYMin, setFuncYMin] = useState<string>('-6');
+  const [funcYMax, setFuncYMax] = useState<string>('6');
+  const [isFuncGraphExpanded, setIsFuncGraphExpanded] = useState<boolean>(false);
+  const [showFuncRangeEditor, setShowFuncRangeEditor] = useState<boolean>(false);
   const funcEditorRefs = useRef<Record<string, MathFormulaEditorHandle | null>>({});
+  const funcSvgRef = useRef<SVGSVGElement | null>(null);
+  const funcPanRef = useRef<{
+    startX: number;
+    startY: number;
+    origXMin: number;
+    origXMax: number;
+    origYMin: number;
+    origYMax: number;
+  } | null>(null);
 
   const activeFuncItem = useMemo(
     () => funcItems.find((f) => f.id === activeFuncId) || funcItems[0],
@@ -524,74 +543,132 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
 
   const funcAnalysis = funcAnalysesMap[activeFuncItem.id];
 
-  // ==================== STAN ZAKŁADKI OKRĘGI ====================
-  const [circleForm, setCircleForm] = useState<'canonical' | 'general'>('canonical');
+  // Oblicz punkty przecięcia wszystkich widocznych par funkcji
+  const funcIntersections = useMemo(() => {
+    const xMin = Number(funcMin);
+    const xMax = Number(funcMax);
+    const lo = Number.isFinite(xMin) ? xMin : -5;
+    const hi = Number.isFinite(xMax) ? xMax : 5;
+    if (hi <= lo) return [];
+
+    const validVisible = funcItems.filter(
+      (f) => f.visible && !f.hasEmpty && funcAnalysesMap[f.id] && !funcAnalysesMap[f.id].error
+    );
+    const pairs: {
+      pairLabel: string;
+      color1: string;
+      color2: string;
+      points: { x: number; y: number }[];
+    }[] = [];
+
+    for (let i = 0; i < validVisible.length; i++) {
+      for (let j = i + 1; j < validVisible.length; j++) {
+        const f1 = validVisible[i];
+        const f2 = validVisible[j];
+        const pts = findFunctionIntersections(f1.expr, f2.expr, lo, hi, angleMode);
+        pairs.push({
+          pairLabel: `${f1.name}(x) ∩ ${f2.name}(x)`,
+          color1: f1.color,
+          color2: f2.color,
+          points: pts,
+        });
+      }
+    }
+    return pairs;
+  }, [funcItems, funcAnalysesMap, funcMin, funcMax, angleMode]);
+
+  const toggleExpandFuncGraph = () => {
+    const nextExpanded = !isFuncGraphExpanded;
+    setIsFuncGraphExpanded(nextExpanded);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    setRect((prev) => {
+      if (nextExpanded) {
+        const targetW = Math.min(Math.max(prev.width, 520), vw - 16);
+        const targetH = Math.min(Math.max(prev.height, 700), vh - 64);
+        return {
+          x: Math.max(8, Math.min(prev.x, vw - targetW - 8)),
+          y: Math.max(48, Math.min(prev.y, vh - targetH - 8)),
+          width: targetW,
+          height: targetH,
+        };
+      }
+      return prev;
+    });
+  };
+
+  const zoomFuncGraph = (factor: number) => {
+    const lo = Number(funcMin);
+    const hi = Number(funcMax);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return;
+    const cx = (lo + hi) / 2;
+    const halfW = Math.max(0.25, Math.min(500, ((hi - lo) / 2) * factor));
+    setFuncMin(formatNumber(cx - halfW));
+    setFuncMax(formatNumber(cx + halfW));
+    if (!funcAutoY) {
+      const yLo = Number(funcYMin);
+      const yHi = Number(funcYMax);
+      if (Number.isFinite(yLo) && Number.isFinite(yHi) && yHi > yLo) {
+        const cy = (yLo + yHi) / 2;
+        const halfH = Math.max(0.25, Math.min(500, ((yHi - yLo) / 2) * factor));
+        setFuncYMin(formatNumber(cy - halfH));
+        setFuncYMax(formatNumber(cy + halfH));
+      }
+    }
+  };
+
+  const resetFuncViewport = () => {
+    setFuncMin('-5');
+    setFuncMax('5');
+    setFuncAutoY(true);
+    setFuncYMin('-6');
+    setFuncYMax('6');
+  };
+
+  // ==================== STAN ZAKŁADKI OKRĘGI ((x-a)² + (y-b)² = r² lub = 0) ====================
   const [circleItems, setCircleItems] = useState<CirclePlotItem[]>([
-    { id: 'c_1', name: 'O₁', color: CURVE_PALETTE[0], visible: true, a: '0', b: '0', r: '4', d: '0', e: '0', f: '-16' },
+    {
+      id: 'c_1',
+      name: 'O₁',
+      expr: '(x - 0)^2 + (y - 0)^2 = 16',
+      hasEmpty: false,
+      color: CURVE_PALETTE[0],
+      visible: true,
+    },
   ]);
   const [activeCircleId, setActiveCircleId] = useState<string>('c_1');
+  const [isCircleGraphExpanded, setIsCircleGraphExpanded] = useState<boolean>(false);
+  const circleEditorRefs = useRef<Record<string, MathFormulaEditorHandle | null>>({});
 
   const computedCircles = useMemo(() => {
     return circleItems.map((c) => {
-      if (circleForm === 'canonical') {
-        const a = Number(c.a);
-        const b = Number(c.b);
-        const r = Number(c.r);
-        if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(r) || r <= 0) {
-          return { ...c, numA: 0, numB: 0, numR: 0, valid: false, error: 'Promień r musi być dodatni (r > 0)', canonicalEq: '', generalEq: '' };
-        }
-        const D = -2 * a;
-        const E = -2 * b;
-        const F = a * a + b * b - r * r;
-        const fmtPart = (v: number, sym: string) =>
-          Math.abs(v) < 1e-10 ? sym : v > 0 ? `(${sym} − ${formatNumber(v)})` : `(${sym} + ${formatNumber(-v)})`;
-        const fmtLinear = (coef: number, sym: string) =>
-          Math.abs(coef) < 1e-10 ? '' : coef > 0 ? ` + ${formatNumber(coef)}${sym}` : ` − ${formatNumber(-coef)}${sym}`;
-        const fmtConst = (val: number) =>
-          Math.abs(val) < 1e-10 ? '' : val > 0 ? ` + ${formatNumber(val)}` : ` − ${formatNumber(-val)}`;
+      if (c.hasEmpty) {
         return {
           ...c,
-          numA: a,
-          numB: b,
-          numR: r,
-          valid: true,
-          error: undefined,
-          canonicalEq: `${fmtPart(a, 'x')}² + ${fmtPart(b, 'y')}² = ${formatNumber(r * r)}`,
-          generalEq: `x² + y²${fmtLinear(D, 'x')}${fmtLinear(E, 'y')}${fmtConst(F)} = 0`,
-        };
-      } else {
-        const D = Number(c.d);
-        const E = Number(c.e);
-        const F = Number(c.f);
-        if (!Number.isFinite(D) || !Number.isFinite(E) || !Number.isFinite(F)) {
-          return { ...c, numA: 0, numB: 0, numR: 0, valid: false, error: 'Podaj poprawne współczynniki D, E, F', canonicalEq: '', generalEq: '' };
-        }
-        const a = -D / 2;
-        const b = -E / 2;
-        const rSq = a * a + b * b - F;
-        if (rSq <= 0) {
-          return { ...c, numA: a, numB: b, numR: 0, valid: false, error: `Brak okręgu (r² = ${formatNumber(rSq)} ≤ 0)`, canonicalEq: '', generalEq: '' };
-        }
-        const r = Math.sqrt(rSq);
-        const fmtPart = (v: number, sym: string) =>
-          Math.abs(v) < 1e-10 ? sym : v > 0 ? `(${sym} − ${formatNumber(v)})` : `(${sym} + ${formatNumber(-v)})`;
-        const fmtLinear = (coef: number, sym: string) =>
-          Math.abs(coef) < 1e-10 ? '' : coef > 0 ? ` + ${formatNumber(coef)}${sym}` : ` − ${formatNumber(-coef)}${sym}`;
-        const fmtConst = (val: number) =>
-          Math.abs(val) < 1e-10 ? '' : val > 0 ? ` + ${formatNumber(val)}` : ` − ${formatNumber(-val)}`;
-        return {
-          ...c,
-          numA: a,
-          numB: b,
-          numR: r,
-          valid: true,
-          error: undefined,
-          canonicalEq: `${fmtPart(a, 'x')}² + ${fmtPart(b, 'y')}² = ${formatNumber(rSq)}`,
-          generalEq: `x² + y²${fmtLinear(D, 'x')}${fmtLinear(E, 'y')}${fmtConst(F)} = 0`,
+          numA: 0,
+          numB: 0,
+          numR: 0,
+          isPoint: false,
+          valid: false,
+          error: 'Uzupełnij puste pola □ w równaniu okręgu',
+          canonicalEq: '',
+          generalEq: '',
         };
       }
+      const parsed = parseCircleEquation(c.expr);
+      return {
+        ...c,
+        numA: parsed.a,
+        numB: parsed.b,
+        numR: parsed.r,
+        isPoint: parsed.isPoint,
+        valid: parsed.valid,
+        error: parsed.error,
+        canonicalEq: parsed.canonicalEq,
+        generalEq: parsed.generalEq,
+      };
     });
-  }, [circleItems, circleForm]);
+  }, [circleItems]);
 
   const activeCircle = useMemo(
     () => computedCircles.find((c) => c.id === activeCircleId) || computedCircles[0],
@@ -607,7 +684,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     if (visibleValidCircles.length === 0) return 6;
     let maxExt = 4;
     for (const c of visibleValidCircles) {
-      maxExt = Math.max(maxExt, Math.abs(c.numA) + c.numR, Math.abs(c.numB) + c.numR);
+      maxExt = Math.max(maxExt, Math.abs(c.numA) + Math.max(1, c.numR), Math.abs(c.numB) + Math.max(1, c.numR));
     }
     return Math.max(5, Math.ceil(maxExt * 1.2));
   }, [visibleValidCircles]);
@@ -626,45 +703,6 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
       ),
     };
   }, [visibleValidCircles, activeCircle]);
-
-  const updateCircleCanonicalField = (id: string, field: 'a' | 'b' | 'r', val: string) => {
-    setCircleItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const next = { ...item, [field]: val };
-        const na = Number(next.a);
-        const nb = Number(next.b);
-        const nr = Number(next.r);
-        if (Number.isFinite(na) && Number.isFinite(nb) && Number.isFinite(nr)) {
-          next.d = formatNumber(-2 * na);
-          next.e = formatNumber(-2 * nb);
-          next.f = formatNumber(na * na + nb * nb - nr * nr);
-        }
-        return next;
-      })
-    );
-  };
-
-  const updateCircleGeneralField = (id: string, field: 'd' | 'e' | 'f', val: string) => {
-    setCircleItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const next = { ...item, [field]: val };
-        const nd = Number(next.d);
-        const ne = Number(next.e);
-        const nf = Number(next.f);
-        if (Number.isFinite(nd) && Number.isFinite(ne) && Number.isFinite(nf)) {
-          const na = -nd / 2;
-          const nb = -ne / 2;
-          const rSq = na * na + nb * nb - nf;
-          next.a = formatNumber(na);
-          next.b = formatNumber(nb);
-          next.r = rSq > 0 ? formatNumber(Math.sqrt(rSq)) : '0';
-        }
-        return next;
-      })
-    );
-  };
 
   // ==================== STAN ZAKŁADKI NARZĘDZIA ====================
   const [factorInput, setFactorInput] = useState<string>('360');
@@ -703,42 +741,51 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
 
   if (!isOpen) return null;
 
-  // Pomocniczy render wspólnego wykresu SVG dla wielu funkcji f(x), g(x), h(x)...
+  // Pomocniczy render wspólnego, powiększalnego wykresu SVG z przecięciami i pan/zoom
   const renderFunctionSvg = () => {
     const xMin = Number(funcMin);
     const xMax = Number(funcMax);
     if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) {
       return (
-        <div style={{ height: 145, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12 }}>
+        <div style={{ height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12 }}>
           Podaj poprawny przedział [a, b]
         </div>
       );
     }
 
     const visibleItems = funcItems.filter((item) => item.visible && !item.hasEmpty);
-    const allYs: number[] = [];
-    for (const item of visibleItems) {
-      const an = funcAnalysesMap[item.id];
-      if (!an || an.error) continue;
-      for (const s of an.samples) {
-        if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) {
-          allYs.push(s.y);
+    let yMin: number;
+    let yMax: number;
+
+    const manYLo = Number(funcYMin);
+    const manYHi = Number(funcYMax);
+    if (!funcAutoY && Number.isFinite(manYLo) && Number.isFinite(manYHi) && manYHi > manYLo) {
+      yMin = manYLo;
+      yMax = manYHi;
+    } else {
+      const allYs: number[] = [];
+      for (const item of visibleItems) {
+        const an = funcAnalysesMap[item.id];
+        if (!an || an.error) continue;
+        for (const s of an.samples) {
+          if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) {
+            allYs.push(s.y);
+          }
         }
       }
+      yMin = allYs.length > 0 ? Math.min(...allYs, -1) : -5;
+      yMax = allYs.length > 0 ? Math.max(...allYs, 1) : 5;
+      if (Math.abs(yMax - yMin) < 1e-6) {
+        yMin -= 2;
+        yMax += 2;
+      }
+      const yPad = (yMax - yMin) * 0.12;
+      yMin -= yPad;
+      yMax += yPad;
     }
 
-    let yMin = allYs.length > 0 ? Math.min(...allYs, -1) : -5;
-    let yMax = allYs.length > 0 ? Math.max(...allYs, 1) : 5;
-    if (Math.abs(yMax - yMin) < 1e-6) {
-      yMin -= 2;
-      yMax += 2;
-    }
-    const yPad = (yMax - yMin) * 0.12;
-    yMin -= yPad;
-    yMax += yPad;
-
-    const W = 380;
-    const H = 150;
+    const W = 460;
+    const H = isFuncGraphExpanded ? 290 : 165;
     const mapX = (x: number) => ((x - xMin) / (xMax - xMin)) * W;
     const mapY = (y: number) => H - ((y - yMin) / (yMax - yMin)) * H;
 
@@ -746,87 +793,188 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     const axisY0 = mapY(0);
 
     return (
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        style={{
-          width: '100%',
-          height: 150,
-          background: 'rgba(2, 6, 23, 0.72)',
-          borderRadius: 10,
-          border: '1px solid rgba(255,255,255,0.1)',
-          display: 'block',
-        }}
-      >
-        {/* Siatka tła */}
-        <line x1={0} y1={H * 0.25} x2={W} y2={H * 0.25} stroke="rgba(255,255,255,0.06)" />
-        <line x1={0} y1={H * 0.5} x2={W} y2={H * 0.5} stroke="rgba(255,255,255,0.06)" />
-        <line x1={0} y1={H * 0.75} x2={W} y2={H * 0.75} stroke="rgba(255,255,255,0.06)" />
-        <line x1={W * 0.25} y1={0} x2={W * 0.25} y2={H} stroke="rgba(255,255,255,0.06)" />
-        <line x1={W * 0.5} y1={0} x2={W * 0.5} y2={H} stroke="rgba(255,255,255,0.06)" />
-        <line x1={W * 0.75} y1={0} x2={W * 0.75} y2={H} stroke="rgba(255,255,255,0.06)" />
-
-        {/* Osie układu współrzędnych */}
-        {axisY0 >= 0 && axisY0 <= H && (
-          <line x1={0} y1={axisY0} x2={W} y2={axisY0} stroke="rgba(148, 163, 184, 0.55)" strokeWidth="1.2" />
-        )}
-        {axisX0 >= 0 && axisX0 <= W && (
-          <line x1={axisX0} y1={0} x2={axisX0} y2={H} stroke="rgba(148, 163, 184, 0.55)" strokeWidth="1.2" />
-        )}
-
-        {/* Krzywe wszystkich widocznych funkcji */}
-        {visibleItems.map((item) => {
-          const an = funcAnalysesMap[item.id];
-          if (!an || an.error || an.samples.length < 2) return null;
-          const pathParts: string[] = [];
-          let drawing = false;
-          let prevMapY = 0;
-          for (const pt of an.samples) {
-            if (!Number.isFinite(pt.y) || Math.abs(pt.y) > 1e4) {
-              drawing = false;
-              continue;
+      <div style={{ position: 'relative' }}>
+        <svg
+          ref={funcSvgRef}
+          viewBox={`0 0 ${W} ${H}`}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+            funcPanRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              origXMin: xMin,
+              origXMax: xMax,
+              origYMin: yMin,
+              origYMax: yMax,
+            };
+          }}
+          onPointerMove={(e) => {
+            const p = funcPanRef.current;
+            if (!p) return;
+            e.stopPropagation();
+            const svgRect = e.currentTarget.getBoundingClientRect();
+            if (svgRect.width <= 0 || svgRect.height <= 0) return;
+            const dxWorld = ((e.clientX - p.startX) / svgRect.width) * (p.origXMax - p.origXMin);
+            const dyWorld = ((e.clientY - p.startY) / svgRect.height) * (p.origYMax - p.origYMin);
+            setFuncMin(formatNumber(p.origXMin - dxWorld));
+            setFuncMax(formatNumber(p.origXMax - dxWorld));
+            if (Math.abs(e.clientY - p.startY) > 6) {
+              setFuncAutoY(false);
+              setFuncYMin(formatNumber(p.origYMin + dyWorld));
+              setFuncYMax(formatNumber(p.origYMax + dyWorld));
             }
-            const px = mapX(pt.x);
-            const py = mapY(pt.y);
-            if (!drawing || Math.abs(py - prevMapY) > H * 0.85) {
-              pathParts.push(`M ${px.toFixed(1)} ${py.toFixed(1)}`);
-              drawing = true;
-            } else {
-              pathParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
-            }
-            prevMapY = py;
-          }
-          return (
-            <React.Fragment key={item.id}>
-              <path
-                d={pathParts.join(' ')}
-                fill="none"
-                stroke={item.color}
-                strokeWidth={item.id === activeFuncItem.id ? 2.5 : 1.9}
-                strokeLinecap="round"
-              />
-              {axisY0 >= 0 &&
-                axisY0 <= H &&
-                an.roots.slice(0, 6).map((r, rIdx) => (
-                  <circle
-                    key={`${item.id}_r_${rIdx}`}
-                    cx={mapX(r)}
-                    cy={axisY0}
-                    r={3.5}
-                    fill={item.color}
-                    stroke="#ffffff"
-                    strokeWidth="1.1"
-                  />
-                ))}
+          }}
+          onPointerUp={(e) => {
+            if (!funcPanRef.current) return;
+            e.stopPropagation();
+            try {
+              (e.currentTarget as SVGSVGElement).releasePointerCapture(e.pointerId);
+            } catch {}
+            funcPanRef.current = null;
+          }}
+          onWheel={(e) => {
+            e.stopPropagation();
+            zoomFuncGraph(e.deltaY < 0 ? 0.84 : 1.2);
+          }}
+          style={{
+            width: '100%',
+            height: H,
+            background: 'rgba(2, 6, 23, 0.78)',
+            borderRadius: 10,
+            border: '1px solid rgba(56,189,248,0.22)',
+            display: 'block',
+            cursor: 'grab',
+            touchAction: 'none',
+          }}
+        >
+          {/* Siatka tła */}
+          {[0.25, 0.5, 0.75].map((frac) => (
+            <React.Fragment key={frac}>
+              <line x1={0} y1={H * frac} x2={W} y2={H * frac} stroke="rgba(255,255,255,0.06)" />
+              <line x1={W * frac} y1={0} x2={W * frac} y2={H} stroke="rgba(255,255,255,0.06)" />
             </React.Fragment>
-          );
-        })}
+          ))}
 
-        {visibleItems.length === 0 && (
-          <text x={W / 2} y={H / 2} textAnchor="middle" fill="#64748b" fontSize="12">
-            Wszystkie funkcje są ukryte (kliknij ikonę oka)
-          </text>
-        )}
-      </svg>
+          {/* Osie układu współrzędnych */}
+          {axisY0 >= 0 && axisY0 <= H && (
+            <line x1={0} y1={axisY0} x2={W} y2={axisY0} stroke="rgba(148, 163, 184, 0.65)" strokeWidth="1.3" />
+          )}
+          {axisX0 >= 0 && axisX0 <= W && (
+            <line x1={axisX0} y1={0} x2={axisX0} y2={H} stroke="rgba(148, 163, 184, 0.65)" strokeWidth="1.3" />
+          )}
+
+          {/* Etykiety brzegowe zakresu X i Y */}
+          <text x={5} y={H - 5} fill="#64748b" fontSize="9.5">{formatNumber(xMin)}</text>
+          <text x={W - 5} y={H - 5} textAnchor="end" fill="#64748b" fontSize="9.5">{formatNumber(xMax)}</text>
+          <text x={5} y={12} fill="#64748b" fontSize="9.5">y: {formatNumber(yMax)}</text>
+          {isFuncGraphExpanded && (
+            <text x={5} y={H - 18} fill="#64748b" fontSize="9.5">y: {formatNumber(yMin)}</text>
+          )}
+
+          {/* Krzywe wszystkich widocznych funkcji */}
+          {visibleItems.map((item) => {
+            const an = funcAnalysesMap[item.id];
+            if (!an || an.error || an.samples.length < 2) return null;
+            const pathParts: string[] = [];
+            let drawing = false;
+            let prevMapY = 0;
+            for (const pt of an.samples) {
+              if (!Number.isFinite(pt.y) || Math.abs(pt.y) > 1e4) {
+                drawing = false;
+                continue;
+              }
+              const px = mapX(pt.x);
+              const py = mapY(pt.y);
+              if (!drawing || Math.abs(py - prevMapY) > H * 0.9) {
+                pathParts.push(`M ${px.toFixed(1)} ${py.toFixed(1)}`);
+                drawing = true;
+              } else {
+                pathParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
+              }
+              prevMapY = py;
+            }
+            return (
+              <React.Fragment key={item.id}>
+                <path
+                  d={pathParts.join(' ')}
+                  fill="none"
+                  stroke={item.color}
+                  strokeWidth={item.id === activeFuncItem.id ? 2.6 : 1.9}
+                  strokeLinecap="round"
+                />
+                {axisY0 >= 0 &&
+                  axisY0 <= H &&
+                  an.roots.slice(0, 6).map((r, rIdx) => (
+                    <circle
+                      key={`${item.id}_r_${rIdx}`}
+                      cx={mapX(r)}
+                      cy={axisY0}
+                      r={3.5}
+                      fill={item.color}
+                      stroke="#ffffff"
+                      strokeWidth="1.1"
+                    />
+                  ))}
+              </React.Fragment>
+            );
+          })}
+
+          {/* Złote punkty przecięcia różnych funkcji */}
+          {funcIntersections.flatMap((pair, pIdx) =>
+            pair.points.map((pt, i) => {
+              const px = mapX(pt.x);
+              const py = mapY(pt.y);
+              if (py < -6 || py > H + 6) return null;
+              return (
+                <g key={`int_${pIdx}_${i}`}>
+                  <circle cx={px} cy={py} r={isFuncGraphExpanded ? 5 : 4.2} fill="#fbbf24" stroke="#0f172a" strokeWidth="1.4" />
+                  {isFuncGraphExpanded && i < 4 && (
+                    <text
+                      x={Math.min(W - 60, Math.max(6, px + 7))}
+                      y={Math.max(12, py - 6)}
+                      fill="#fde68a"
+                      fontSize="9.5"
+                      fontWeight="700"
+                    >
+                      ({formatNumber(pt.x)}, {formatNumber(pt.y)})
+                    </text>
+                  )}
+                </g>
+              );
+            })
+          )}
+
+          {visibleItems.length === 0 && (
+            <text x={W / 2} y={H / 2} textAnchor="middle" fill="#64748b" fontSize="12">
+              Wszystkie funkcje są ukryte — kliknij nazwę lub ikonę oka
+            </text>
+          )}
+        </svg>
+
+        {/* Przycisk powiększenia/zmniejszenia na narożniku wykresu */}
+        <button
+          onClick={toggleExpandFuncGraph}
+          title={isFuncGraphExpanded ? 'Zmniejsz wykres' : 'Powiększ wykres'}
+          style={{
+            position: 'absolute',
+            top: 6,
+            right: 6,
+            width: 26,
+            height: 26,
+            borderRadius: 7,
+            border: '1px solid rgba(56,189,248,0.35)',
+            background: 'rgba(15, 23, 42, 0.85)',
+            color: '#38bdf8',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {isFuncGraphExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+        </button>
+      </div>
     );
   };
 
@@ -839,17 +987,24 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     if (hi <= lo) return;
 
     const visibleItems = funcItems.filter((item) => item.visible && !item.hasEmpty);
-    const validYs: number[] = [];
-    for (const item of visibleItems) {
-      const an = funcAnalysesMap[item.id];
-      if (!an || an.error) continue;
-      for (const s of an.samples) {
-        if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) validYs.push(s.y);
+    let yLimit = 5;
+    const manYHi = Number(funcYMax);
+    const manYLo = Number(funcYMin);
+    if (!funcAutoY && Number.isFinite(manYLo) && Number.isFinite(manYHi)) {
+      yLimit = Math.max(1, Math.abs(manYLo), Math.abs(manYHi));
+    } else {
+      const validYs: number[] = [];
+      for (const item of visibleItems) {
+        const an = funcAnalysesMap[item.id];
+        if (!an || an.error) continue;
+        for (const s of an.samples) {
+          if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) validYs.push(s.y);
+        }
       }
+      if (validYs.length === 0) return;
+      yLimit = Math.max(1, Math.min(50, Math.max(...validYs.map((v) => Math.abs(v))) * 1.15));
     }
-    if (validYs.length === 0) return;
 
-    const yLimit = Math.max(1, Math.min(50, Math.max(...validYs.map((v) => Math.abs(v))) * 1.15));
     const curves: GraphCurve[] = [];
 
     for (const item of visibleItems) {
@@ -889,88 +1044,123 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     });
   };
 
-  // Pomocniczy render kwadratowego wykresu 1:1 dla okręgów
+  // Pomocniczy render kwadratowego wykresu 1:1 dla okręgów (z opcją powiększenia)
   const renderCirclesSvg = () => {
     const M = circleRangeM;
-    const S = 200;
+    const S = 220;
     const mapX = (x: number) => ((x + M) / (2 * M)) * S;
     const mapY = (y: number) => S - ((y + M) / (2 * M)) * S;
     const mapR = (r: number) => (r / (2 * M)) * S;
     const center = mapX(0);
+    const sizePx = isCircleGraphExpanded ? 268 : 196;
 
     return (
-      <svg
-        viewBox={`0 0 ${S} ${S}`}
-        style={{
-          width: 196,
-          height: 196,
-          margin: '0 auto',
-          background: 'rgba(2, 6, 23, 0.72)',
-          borderRadius: 12,
-          border: '1px solid rgba(255,255,255,0.1)',
-          display: 'block',
-          flexShrink: 0,
-        }}
-      >
-        {/* Siatka pomocnicza */}
-        {[0.25, 0.5, 0.75].map((frac) => (
-          <React.Fragment key={frac}>
-            <line x1={0} y1={S * frac} x2={S} y2={S * frac} stroke="rgba(255,255,255,0.06)" />
-            <line x1={S * frac} y1={0} x2={S * frac} y2={S} stroke="rgba(255,255,255,0.06)" />
-          </React.Fragment>
-        ))}
-
-        {/* Osie X i Y */}
-        <line x1={0} y1={center} x2={S} y2={center} stroke="rgba(148,163,184,0.6)" strokeWidth="1.2" />
-        <line x1={center} y1={0} x2={center} y2={S} stroke="rgba(148,163,184,0.6)" strokeWidth="1.2" />
-        <text x={S - 11} y={center + 11} fill="#94a3b8" fontSize="9" fontStyle="italic">x</text>
-        <text x={center + 5} y={10} fill="#94a3b8" fontSize="9" fontStyle="italic">y</text>
-        <text x={center - 8} y={center + 10} fill="#64748b" fontSize="8">{M}</text>
-
-        {/* Widoczne okręgi 1:1 */}
-        {visibleValidCircles.map((c) => {
-          const cx = mapX(c.numA);
-          const cy = mapY(c.numB);
-          const rad = mapR(c.numR);
-          const isAct = c.id === activeCircle.id;
-          return (
-            <React.Fragment key={c.id}>
-              <circle
-                cx={cx}
-                cy={cy}
-                r={rad}
-                fill={`${c.color}14`}
-                stroke={c.color}
-                strokeWidth={isAct ? 2.4 : 1.7}
-              />
-              <circle cx={cx} cy={cy} r={2.8} fill={c.color} />
-              <text x={cx + 5} y={cy - 4} fill={c.color} fontSize="8.5" fontWeight="700">
-                {c.name}
-              </text>
+      <div style={{ position: 'relative', width: sizePx, margin: '0 auto', flexShrink: 0 }}>
+        <svg
+          viewBox={`0 0 ${S} ${S}`}
+          style={{
+            width: sizePx,
+            height: sizePx,
+            background: 'rgba(2, 6, 23, 0.78)',
+            borderRadius: 12,
+            border: '1px solid rgba(56,189,248,0.2)',
+            display: 'block',
+          }}
+        >
+          {/* Siatka pomocnicza */}
+          {[0.25, 0.5, 0.75].map((frac) => (
+            <React.Fragment key={frac}>
+              <line x1={0} y1={S * frac} x2={S} y2={S * frac} stroke="rgba(255,255,255,0.06)" />
+              <line x1={S * frac} y1={0} x2={S * frac} y2={S} stroke="rgba(255,255,255,0.06)" />
             </React.Fragment>
-          );
-        })}
-
-        {/* Punkty przecięcia pary okręgów */}
-        {circlePairAnalysis &&
-          circlePairAnalysis.points.map((pt, i) => (
-            <circle
-              key={`cp_${i}`}
-              cx={mapX(pt.x)}
-              cy={mapY(pt.y)}
-              r={3.8}
-              fill="#fbbf24"
-              stroke="#0f172a"
-              strokeWidth="1.2"
-            />
           ))}
 
-        {visibleValidCircles.length === 0 && (
-          <text x={S / 2} y={S / 2} textAnchor="middle" fill="#64748b" fontSize="10">
-            Brak widocznych okręgów
-          </text>
-        )}
-      </svg>
+          {/* Osie X i Y */}
+          <line x1={0} y1={center} x2={S} y2={center} stroke="rgba(148,163,184,0.65)" strokeWidth="1.2" />
+          <line x1={center} y1={0} x2={center} y2={S} stroke="rgba(148,163,184,0.65)" strokeWidth="1.2" />
+          <text x={S - 11} y={center + 11} fill="#94a3b8" fontSize="9.5" fontStyle="italic">x</text>
+          <text x={center + 5} y={11} fill="#94a3b8" fontSize="9.5" fontStyle="italic">y</text>
+          <text x={S - 4} y={center - 5} textAnchor="end" fill="#64748b" fontSize="8.5">{M}</text>
+
+          {/* Widoczne okręgi 1:1 (oraz punkty zdegenerowane dla r = 0) */}
+          {visibleValidCircles.map((c) => {
+            const cx = mapX(c.numA);
+            const cy = mapY(c.numB);
+            const rad = mapR(c.numR);
+            const isAct = c.id === activeCircle.id;
+            return (
+              <React.Fragment key={c.id}>
+                {!c.isPoint ? (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={rad}
+                    fill={`${c.color}14`}
+                    stroke={c.color}
+                    strokeWidth={isAct ? 2.4 : 1.7}
+                  />
+                ) : (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={5}
+                    fill="none"
+                    stroke={c.color}
+                    strokeWidth={1.6}
+                    strokeDasharray="2 2"
+                  />
+                )}
+                <circle cx={cx} cy={cy} r={c.isPoint ? 3.5 : 2.8} fill={c.color} />
+                <text x={cx + 5} y={cy - 4} fill={c.color} fontSize="9" fontWeight="700">
+                  {c.name}
+                </text>
+              </React.Fragment>
+            );
+          })}
+
+          {/* Punkty przecięcia pary okręgów */}
+          {circlePairAnalysis &&
+            circlePairAnalysis.points.map((pt, i) => (
+              <circle
+                key={`cp_${i}`}
+                cx={mapX(pt.x)}
+                cy={mapY(pt.y)}
+                r={4}
+                fill="#fbbf24"
+                stroke="#0f172a"
+                strokeWidth="1.2"
+              />
+            ))}
+
+          {visibleValidCircles.length === 0 && (
+            <text x={S / 2} y={S / 2} textAnchor="middle" fill="#64748b" fontSize="10">
+              Brak widocznych okręgów
+            </text>
+          )}
+        </svg>
+
+        <button
+          onClick={() => setIsCircleGraphExpanded((p) => !p)}
+          title={isCircleGraphExpanded ? 'Zmniejsz podgląd okręgów' : 'Powiększ podgląd okręgów'}
+          style={{
+            position: 'absolute',
+            top: 6,
+            right: 6,
+            width: 24,
+            height: 24,
+            borderRadius: 7,
+            border: '1px solid rgba(56,189,248,0.35)',
+            background: 'rgba(15, 23, 42, 0.85)',
+            color: '#38bdf8',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          {isCircleGraphExpanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+        </button>
+      </div>
     );
   };
 
@@ -979,6 +1169,19 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     const M = circleRangeM;
     const segsCount = 72;
     const curves: GraphCurve[] = visibleValidCircles.map((c) => {
+      if (c.isPoint) {
+        const cx = (c.numA + M) / (2 * M);
+        const cy = 1 - (c.numB + M) / (2 * M);
+        const d = 0.025;
+        return {
+          segments: [
+            [{ x: cx - d, y: cy }, { x: cx + d, y: cy }],
+            [{ x: cx, y: cy - d }, { x: cx, y: cy + d }],
+          ],
+          color: c.color,
+          label: `${c.name}: ${c.canonicalEq}`,
+        };
+      }
       const ring: Point[] = [];
       for (let i = 0; i <= segsCount; i++) {
         const ang = (2 * Math.PI * i) / segsCount;
@@ -2162,7 +2365,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
               </>
             )}
 
-            {/* ---- ZAKŁADKA 3: WIELE FUNKCJI NA JEDNYM WYKRESIE + OKO ---- */}
+            {/* ---- ZAKŁADKA 3: WIELE FUNKCJI, POWIĘKSZANY WYKRES, ZAKRESY, WIDOCZNOŚĆ I PRZECIĘCIA ---- */}
             {sciTab === 'function' && (
               <>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2178,9 +2381,9 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                           gap: 5,
                           padding: '4px 6px',
                           borderRadius: 10,
-                          border: isAct ? `1px solid ${fn.color}88` : '1px solid rgba(255,255,255,0.08)',
-                          background: isAct ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.015)',
-                          opacity: fn.visible ? 1 : 0.55,
+                          border: isAct ? `1px solid ${fn.color}99` : '1px solid rgba(255,255,255,0.08)',
+                          background: isAct ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.015)',
+                          opacity: fn.visible ? 1 : 0.6,
                         }}
                       >
                         <span
@@ -2211,7 +2414,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                             }}
                           />
                         </div>
-                        {/* Ikona oka: ukryj / pokaż wykres tej funkcji */}
+                        {/* Czytelny przełącznik widoczności funkcji */}
                         <button
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={(e) => {
@@ -2222,22 +2425,24 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                               )
                             );
                           }}
-                          title={fn.visible ? `Ukryj wykres ${fn.name}(x)` : `Pokaż wykres ${fn.name}(x)`}
+                          title={fn.visible ? `Ukryj funkcję ${fn.name}(x)` : `Pokaż funkcję ${fn.name}(x)`}
                           style={{
-                            width: 28,
                             height: 28,
+                            padding: '0 7px',
                             borderRadius: 7,
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            background: fn.visible ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)',
+                            border: fn.visible ? `1px solid ${fn.color}55` : '1px solid rgba(255,255,255,0.1)',
+                            background: fn.visible ? `${fn.color}1a` : 'rgba(255,255,255,0.03)',
                             color: fn.visible ? fn.color : '#64748b',
                             cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                            fontWeight: 600,
                             flexShrink: 0,
                           }}
                         >
-                          {fn.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                          {fn.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                         </button>
                         {funcItems.length > 1 && (
                           <button
@@ -2357,21 +2562,18 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                       {btn.label}
                     </button>
                   ))}
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {['x^2 - 4', 'sin(x)', 'x^3 - 3x', '0.5x + 1'].map((ex) => (
                     <button
                       key={ex}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => funcEditorRefs.current[activeFuncItem.id]?.setFromPlain(ex)}
                       style={{
-                        padding: '3px 8px',
+                        padding: '3px 7px',
                         borderRadius: 6,
                         border: '1px solid rgba(255,255,255,0.1)',
-                        background: 'rgba(255,255,255,0.05)',
+                        background: 'rgba(255,255,255,0.04)',
                         color: '#94a3b8',
-                        fontSize: 11,
+                        fontSize: 10.5,
                         cursor: 'pointer',
                       }}
                     >
@@ -2380,25 +2582,209 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   ))}
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                  <div>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>Punkt x₀</div>
-                    <input value={funcX0} onChange={(e) => setFuncX0(e.target.value)} style={{ ...inputStyle, padding: '5px 8px', fontSize: 12 }} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>Zakres od a</div>
-                    <input value={funcMin} onChange={(e) => setFuncMin(e.target.value)} style={{ ...inputStyle, padding: '5px 8px', fontSize: 12 }} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 2 }}>Zakres do b</div>
-                    <input value={funcMax} onChange={(e) => setFuncMax(e.target.value)} style={{ ...inputStyle, padding: '5px 8px', fontSize: 12 }} />
-                  </div>
+                {/* Nowoczesny pasek sterowania wykresem (zoom, reset, presety zakresów, powiększanie, Auto Y) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    flexWrap: 'wrap',
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: 10,
+                    padding: '4px 6px',
+                  }}
+                >
+                  <button
+                    onClick={() => zoomFuncGraph(0.68)}
+                    title="Przybliż wykres"
+                    style={{ width: 25, height: 24, borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.05)', color: '#e2e8f0', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ZoomIn size={13} />
+                  </button>
+                  <button
+                    onClick={() => zoomFuncGraph(1.45)}
+                    title="Oddal wykres"
+                    style={{ width: 25, height: 24, borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.05)', color: '#e2e8f0', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ZoomOut size={13} />
+                  </button>
+                  <button
+                    onClick={resetFuncViewport}
+                    title="Resetuj zakres do [-5, 5] i Auto Y"
+                    style={{ width: 25, height: 24, borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.05)', color: '#e2e8f0', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <RotateCcw size={12} />
+                  </button>
+
+                  {[
+                    { label: '[-5,5]', lo: '-5', hi: '5' },
+                    { label: '[-10,10]', lo: '-10', hi: '10' },
+                    { label: '[-2π,2π]', lo: '-6.283', hi: '6.283' },
+                  ].map((pr) => (
+                    <button
+                      key={pr.label}
+                      onClick={() => {
+                        setFuncMin(pr.lo);
+                        setFuncMax(pr.hi);
+                      }}
+                      style={{
+                        padding: '3px 6px',
+                        borderRadius: 6,
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        background: funcMin === pr.lo && funcMax === pr.hi ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.04)',
+                        color: funcMin === pr.lo && funcMax === pr.hi ? '#38bdf8' : '#94a3b8',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {pr.label}
+                    </button>
+                  ))}
+
+                  <button
+                    onClick={() => setFuncAutoY((p) => !p)}
+                    title="Automatyczne lub ręczne dopasowanie osi Y"
+                    style={{
+                      padding: '3px 7px',
+                      borderRadius: 6,
+                      border: funcAutoY ? '1px solid rgba(56,189,248,0.35)' : '1px solid rgba(251,191,36,0.4)',
+                      background: funcAutoY ? 'rgba(56,189,248,0.14)' : 'rgba(251,191,36,0.14)',
+                      color: funcAutoY ? '#38bdf8' : '#fbbf24',
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {funcAutoY ? 'Auto Y' : 'Ręczny Y'}
+                  </button>
+
+                  <button
+                    onClick={() => setShowFuncRangeEditor((p) => !p)}
+                    title="Pokaż / ukryj dokładne pola zakresu X, Y i x₀"
+                    style={{
+                      padding: '3px 7px',
+                      borderRadius: 6,
+                      border: showFuncRangeEditor ? '1px solid rgba(56,189,248,0.45)' : '1px solid rgba(255,255,255,0.12)',
+                      background: showFuncRangeEditor ? 'rgba(56,189,248,0.18)' : 'rgba(255,255,255,0.05)',
+                      color: showFuncRangeEditor ? '#38bdf8' : '#cbd5e1',
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 3,
+                      marginLeft: 'auto',
+                    }}
+                  >
+                    <SlidersHorizontal size={11} /> Zakres
+                  </button>
                 </div>
+
+                {/* Rozwijana sekcja dokładnych zakresów X, Y i punktu x₀ */}
+                {showFuncRangeEditor && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: funcAutoY ? 'repeat(3, 1fr)' : 'repeat(5, 1fr)',
+                      gap: 5,
+                      background: 'rgba(2,6,23,0.45)',
+                      padding: 6,
+                      borderRadius: 9,
+                      border: '1px solid rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 10, color: '#94a3b8' }}>x₀</div>
+                      <input value={funcX0} onChange={(e) => setFuncX0(e.target.value)} style={{ ...inputStyle, padding: '4px 6px', fontSize: 11.5 }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 10, color: '#94a3b8' }}>X min</div>
+                      <input value={funcMin} onChange={(e) => setFuncMin(e.target.value)} style={{ ...inputStyle, padding: '4px 6px', fontSize: 11.5 }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 10, color: '#94a3b8' }}>X max</div>
+                      <input value={funcMax} onChange={(e) => setFuncMax(e.target.value)} style={{ ...inputStyle, padding: '4px 6px', fontSize: 11.5 }} />
+                    </div>
+                    {!funcAutoY && (
+                      <>
+                        <div>
+                          <div style={{ fontSize: 10, color: '#fbbf24' }}>Y min</div>
+                          <input value={funcYMin} onChange={(e) => setFuncYMin(e.target.value)} style={{ ...inputStyle, padding: '4px 6px', fontSize: 11.5 }} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 10, color: '#fbbf24' }}>Y max</div>
+                          <input value={funcYMax} onChange={(e) => setFuncYMax(e.target.value)} style={{ ...inputStyle, padding: '4px 6px', fontSize: 11.5 }} />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {renderFunctionSvg()}
 
+                {/* Szybka legenda widoczności pod wykresem */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                  {funcItems.map((fn) => (
+                    <button
+                      key={`leg_${fn.id}`}
+                      onClick={() =>
+                        setFuncItems((prev) =>
+                          prev.map((item) => (item.id === fn.id ? { ...item, visible: !item.visible } : item))
+                        )
+                      }
+                      title={fn.visible ? `Kliknij, aby ukryć ${fn.name}(x)` : `Kliknij, aby pokazać ${fn.name}(x)`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        border: fn.visible ? `1px solid ${fn.color}66` : '1px solid rgba(255,255,255,0.1)',
+                        background: fn.visible ? `${fn.color}18` : 'rgba(255,255,255,0.03)',
+                        color: fn.visible ? '#f8fafc' : '#64748b',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        textDecoration: fn.visible ? 'none' : 'line-through',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          backgroundColor: fn.visible ? fn.color : '#475569',
+                        }}
+                      />
+                      <span>{fn.name}(x)</span>
+                      {fn.visible ? <Eye size={11} color={fn.color} /> : <EyeOff size={11} color="#64748b" />}
+                    </button>
+                  ))}
+                  {funcItems.some((f) => !f.visible) && (
+                    <button
+                      onClick={() => setFuncItems((prev) => prev.map((f) => ({ ...f, visible: true })))}
+                      style={{
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        border: '1px solid rgba(56,189,248,0.35)',
+                        background: 'rgba(56,189,248,0.1)',
+                        color: '#38bdf8',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        marginLeft: 'auto',
+                      }}
+                    >
+                      Pokaż wszystkie
+                    </button>
+                  )}
+                </div>
+
+                {/* Analiza aktywnej funkcji */}
                 <div style={{ fontSize: 11, color: activeFuncItem.color, fontWeight: 700 }}>
-                  Analiza aktywnej funkcji {activeFuncItem.name}(x):
+                  Analiza aktywnej funkcji {activeFuncItem.name}(x) (w punkcie x₀ = {funcX0 || '0'}):
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5 }}>
@@ -2429,6 +2815,44 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                   </div>
                 </div>
 
+                {/* Punkty przecięcia przy więcej niż jednej widocznej funkcji */}
+                {funcIntersections.length > 0 && (
+                  <div
+                    style={{
+                      background: 'rgba(251, 191, 36, 0.08)',
+                      border: '1px solid rgba(251, 191, 36, 0.28)',
+                      borderRadius: 10,
+                      padding: '8px 10px',
+                      fontSize: 11.5,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: '#fbbf24' }}>
+                      Punkty przecięcia funkcji (na przedziale [{funcMin}, {funcMax}]):
+                    </div>
+                    {funcIntersections.map((pair, idx) => (
+                      <div key={idx} style={{ color: '#f8fafc', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
+                        <span style={{ color: '#fde68a', fontWeight: 700 }}>{pair.pairLabel}: </span>
+                        {pair.points.length === 0 ? (
+                          <span style={{ color: '#94a3b8' }}>Brak przecięć na tym przedziale</span>
+                        ) : (
+                          pair.points
+                            .map((pt, pIdx) => {
+                              const fx = decimalToFraction(pt.x);
+                              const fy = decimalToFraction(pt.y);
+                              const xs = fx && fx !== formatNumber(pt.x) ? `${fx} (${formatNumber(pt.x)})` : formatNumber(pt.x);
+                              const ys = fy && fy !== formatNumber(pt.y) ? `${fy} (${formatNumber(pt.y)})` : formatNumber(pt.y);
+                              return `P${pIdx + 1} = (${xs}, ${ys})`;
+                            })
+                            .join('  |  ')
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {onPlotGraphOnBoard && funcItems.some((f) => f.visible && !f.hasEmpty && !funcAnalysesMap[f.id]?.error) && (
                   <button
                     onClick={handlePlotAllVisibleFunctions}
@@ -2449,45 +2873,10 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
               </>
             )}
 
-            {/* ---- ZAKŁADKA 4: WYKRESY OKRĘGÓW ---- */}
+            {/* ---- ZAKŁADKA 4: WYKRESY OKRĘGÓW ((x-a)² + (y-b)² = r² lub = 0) ---- */}
             {sciTab === 'circles' && (
               <>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    onClick={() => setCircleForm('canonical')}
-                    style={{
-                      flex: 1,
-                      padding: '5px 8px',
-                      borderRadius: 8,
-                      border: circleForm === 'canonical' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-                      background: circleForm === 'canonical' ? 'rgba(56,189,248,0.16)' : 'rgba(255,255,255,0.04)',
-                      color: circleForm === 'canonical' ? '#38bdf8' : '#cbd5e1',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    (x − a)² + (y − b)² = r²
-                  </button>
-                  <button
-                    onClick={() => setCircleForm('general')}
-                    style={{
-                      flex: 1,
-                      padding: '5px 8px',
-                      borderRadius: 8,
-                      border: circleForm === 'general' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-                      background: circleForm === 'general' ? 'rgba(56,189,248,0.16)' : 'rgba(255,255,255,0.04)',
-                      color: circleForm === 'general' ? '#38bdf8' : '#cbd5e1',
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    x² + y² + Dx + Ey + F = 0
-                  </button>
-                </div>
-
-                {/* Lista okręgów z przełącznikiem oka */}
+                {/* Lista równań okręgów wpisywanych bezpośrednio */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {circleItems.map((c) => {
                     const isAct = c.id === activeCircle.id;
@@ -2499,60 +2888,34 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                           display: 'flex',
                           alignItems: 'center',
                           gap: 5,
-                          padding: '6px 8px',
+                          padding: '4px 6px',
                           borderRadius: 10,
                           border: isAct ? `1px solid ${c.color}88` : '1px solid rgba(255,255,255,0.08)',
-                          background: isAct ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.015)',
-                          opacity: c.visible ? 1 : 0.55,
-                          flexWrap: 'wrap',
+                          background: isAct ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.015)',
+                          opacity: c.visible ? 1 : 0.58,
                         }}
                       >
                         <span style={{ fontSize: 12, fontWeight: 700, color: c.color, minWidth: 24 }}>{c.name}:</span>
-                        {circleForm === 'canonical' ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, fontSize: 12 }}>
-                            <span style={{ color: '#94a3b8' }}>a=</span>
-                            <input
-                              value={c.a}
-                              onChange={(e) => updateCircleCanonicalField(c.id, 'a', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                            <span style={{ color: '#94a3b8' }}>b=</span>
-                            <input
-                              value={c.b}
-                              onChange={(e) => updateCircleCanonicalField(c.id, 'b', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                            <span style={{ color: '#94a3b8' }}>r=</span>
-                            <input
-                              value={c.r}
-                              onChange={(e) => updateCircleCanonicalField(c.id, 'r', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, fontSize: 12 }}>
-                            <span style={{ color: '#94a3b8' }}>D=</span>
-                            <input
-                              value={c.d}
-                              onChange={(e) => updateCircleGeneralField(c.id, 'd', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                            <span style={{ color: '#94a3b8' }}>E=</span>
-                            <input
-                              value={c.e}
-                              onChange={(e) => updateCircleGeneralField(c.id, 'e', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                            <span style={{ color: '#94a3b8' }}>F=</span>
-                            <input
-                              value={c.f}
-                              onChange={(e) => updateCircleGeneralField(c.id, 'f', e.target.value)}
-                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
-                            />
-                          </div>
-                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <MathFormulaEditor
+                            ref={(el) => {
+                              circleEditorRefs.current[c.id] = el;
+                            }}
+                            initialExpression={c.expr}
+                            placeholder="(x - a)² + (y - b)² = 0"
+                            compact
+                            onChange={(serialized, hasEmpty) => {
+                              setCircleItems((prev) =>
+                                prev.map((item) =>
+                                  item.id === c.id ? { ...item, expr: serialized, hasEmpty } : item
+                                )
+                              );
+                            }}
+                          />
+                        </div>
 
                         <button
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={(e) => {
                             e.stopPropagation();
                             setCircleItems((prev) =>
@@ -2561,22 +2924,24 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                           }}
                           title={c.visible ? 'Ukryj okrąg' : 'Pokaż okrąg'}
                           style={{
-                            width: 26,
-                            height: 26,
+                            width: 28,
+                            height: 28,
                             borderRadius: 7,
                             border: '1px solid rgba(255,255,255,0.12)',
-                            background: c.visible ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)',
+                            background: c.visible ? `${c.color}1a` : 'rgba(255,255,255,0.04)',
                             color: c.visible ? c.color : '#64748b',
                             cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
+                            flexShrink: 0,
                           }}
                         >
                           {c.visible ? <Eye size={13} /> : <EyeOff size={13} />}
                         </button>
                         {circleItems.length > 1 && (
                           <button
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {
                               e.stopPropagation();
                               setCircleItems((prev) => prev.filter((item) => item.id !== c.id));
@@ -2584,7 +2949,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                             title="Usuń okrąg"
                             style={{
                               width: 26,
-                              height: 26,
+                              height: 28,
                               borderRadius: 7,
                               border: '1px solid rgba(248,113,113,0.22)',
                               background: 'rgba(248,113,113,0.08)',
@@ -2593,6 +2958,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
+                              flexShrink: 0,
                             }}
                           >
                             <Trash2 size={13} />
@@ -2602,31 +2968,87 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     );
                   })}
 
+                  {/* Pasek szybkiego wstawiania dla równań okręgów */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                    {[
+                      { label: 'x', action: () => circleEditorRefs.current[activeCircle.id]?.insertText('x') },
+                      { label: 'y', action: () => circleEditorRefs.current[activeCircle.id]?.insertText('y') },
+                      { label: 'a²', action: () => circleEditorRefs.current[activeCircle.id]?.insertPower('2') },
+                      { label: 'aᵇ', action: () => circleEditorRefs.current[activeCircle.id]?.insertPower() },
+                      { label: '=', action: () => circleEditorRefs.current[activeCircle.id]?.insertText(' = ') },
+                      { label: '= 0', action: () => circleEditorRefs.current[activeCircle.id]?.insertText(' = 0') },
+                      { label: '◀', action: () => circleEditorRefs.current[activeCircle.id]?.moveCursor(-1) },
+                      { label: '▶', action: () => circleEditorRefs.current[activeCircle.id]?.moveCursor(1) },
+                      { label: '⌫', action: () => circleEditorRefs.current[activeCircle.id]?.backspace() },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={btn.action}
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(56,189,248,0.28)',
+                          background: 'rgba(56,189,248,0.1)',
+                          color: '#7dd3fc',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Gotowe szablony równań okręgów */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                    {[
+                      { label: '(x - 0)² + (y - 0)² = 16', expr: '(x - 0)^2 + (y - 0)^2 = 16' },
+                      { label: '(x - 2)² + (y + 1)² = 9', expr: '(x - 2)^2 + (y + 1)^2 = 9' },
+                      { label: '(x - 3)² + (y - 2)² = 0', expr: '(x - 3)^2 + (y - 2)^2 = 0' },
+                      { label: 'x² + y² - 4x + 2y - 4 = 0', expr: 'x^2 + y^2 - 4x + 2y - 4 = 0' },
+                    ].map((pr) => (
+                      <button
+                        key={pr.label}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => circleEditorRefs.current[activeCircle.id]?.setFromPlain(pr.expr)}
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: 6,
+                          border: '1px solid rgba(255,255,255,0.1)',
+                          background: 'rgba(255,255,255,0.04)',
+                          color: '#94a3b8',
+                          fontSize: 10.5,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {pr.label}
+                      </button>
+                    ))}
+                  </div>
+
                   {circleItems.length < 5 && (
                     <button
                       onClick={() => {
                         const idx = circleItems.length;
                         const newId = `c_${Date.now()}`;
                         const subMap = ['₁', '₂', '₃', '₄', '₅'];
-                        const presetA = idx === 1 ? '3' : String(-idx);
-                        const presetB = idx === 1 ? '2' : String(idx);
-                        const presetR = '3';
-                        const na = Number(presetA);
-                        const nb = Number(presetB);
-                        const nr = Number(presetR);
+                        const presets = [
+                          '(x - 3)^2 + (y - 2)^2 = 9',
+                          '(x + 2)^2 + (y - 1)^2 = 4',
+                          '(x - 1)^2 + (y + 2)^2 = 0',
+                          '(x + 3)^2 + (y + 3)^2 = 9',
+                        ];
                         setCircleItems((prev) => [
                           ...prev,
                           {
                             id: newId,
                             name: `O${subMap[idx] || idx + 1}`,
+                            expr: presets[(idx - 1) % presets.length],
+                            hasEmpty: false,
                             color: CURVE_PALETTE[idx % CURVE_PALETTE.length],
                             visible: true,
-                            a: presetA,
-                            b: presetB,
-                            r: presetR,
-                            d: formatNumber(-2 * na),
-                            e: formatNumber(-2 * nb),
-                            f: formatNumber(na * na + nb * nb - nr * nr),
                           },
                         ]);
                         setActiveCircleId(newId);
@@ -2657,7 +3079,9 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                 {activeCircle.valid ? (
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 10, padding: '8px 10px', border: '1px solid rgba(255,255,255,0.08)', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div style={{ fontWeight: 700, color: activeCircle.color }}>
-                      Parametry okręgu {activeCircle.name}:
+                      {activeCircle.isPoint
+                        ? `Punkt zdegenerowany ${activeCircle.name} (r = 0):`
+                        : `Parametry okręgu ${activeCircle.name}:`}
                     </div>
                     <div style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#e2e8f0' }}>
                       {activeCircle.canonicalEq} &nbsp;|&nbsp; {activeCircle.generalEq}

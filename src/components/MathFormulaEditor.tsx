@@ -163,14 +163,29 @@ export function plainToMathNodes(expr: string): MathNode[] {
       }
     }
     if (s[i] === '^') {
-      // Podnieś poprzedni prosty token do podstawy potęgi
+      // Podnieś poprzedni nawias (...) lub prosty token do podstawy potęgi
       const baseNodes: MathNode[] = [];
-      while (out.length > 0) {
-        const last = out[out.length - 1];
-        if (last.kind === 'char' && /[0-9a-zA-Z.πφ]/.test(last.ch)) {
-          baseNodes.unshift(out.pop()!);
-        } else {
-          break;
+      if (out.length > 0 && out[out.length - 1].kind === 'char' && (out[out.length - 1] as { kind: 'char'; ch: string }).ch === ')') {
+        let depth = 0;
+        while (out.length > 0) {
+          const popped = out.pop()!;
+          baseNodes.unshift(popped);
+          if (popped.kind === 'char') {
+            if (popped.ch === ')') depth++;
+            else if (popped.ch === '(') {
+              depth--;
+              if (depth === 0) break;
+            }
+          }
+        }
+      } else {
+        while (out.length > 0) {
+          const last = out[out.length - 1];
+          if (last.kind === 'char' && /[0-9a-zA-Z.πφ]/.test(last.ch)) {
+            baseNodes.unshift(out.pop()!);
+          } else {
+            break;
+          }
         }
       }
       i++;
@@ -385,12 +400,27 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
       const clamped = Math.max(0, Math.min(slot.length, pos));
       const left = slot.slice(0, clamped);
       const lifted: MathNode[] = [];
-      while (left.length > 0) {
-        const last = left[left.length - 1];
-        if (last.kind === 'char' && /[0-9a-zA-Z.πφ]/.test(last.ch)) {
-          lifted.unshift(left.pop()!);
-        } else {
-          break;
+      if (left.length > 0 && left[left.length - 1].kind === 'char' && (left[left.length - 1] as { kind: 'char'; ch: string }).ch === ')') {
+        let depth = 0;
+        while (left.length > 0) {
+          const popped = left.pop()!;
+          lifted.unshift(popped);
+          if (popped.kind === 'char') {
+            if (popped.ch === ')') depth++;
+            else if (popped.ch === '(') {
+              depth--;
+              if (depth === 0) break;
+            }
+          }
+        }
+      } else {
+        while (left.length > 0) {
+          const last = left[left.length - 1];
+          if (last.kind === 'char' && /[0-9a-zA-Z.πφ]/.test(last.ch)) {
+            lifted.unshift(left.pop()!);
+          } else {
+            break;
+          }
         }
       }
       return { remainingLeft: left, lifted };

@@ -46,6 +46,17 @@ export interface FunctionAnalysis {
   error?: string;
 }
 
+export interface ParsedCircle {
+  valid: boolean;
+  isPoint: boolean;
+  a: number;
+  b: number;
+  r: number;
+  canonicalEq: string;
+  generalEq: string;
+  error?: string;
+}
+
 type Token =
   | { type: 'num'; value: number; raw: string }
   | { type: 'ident'; value: string }
@@ -1270,6 +1281,210 @@ export function solveEquationSystem(
     answers,
     solutions,
   };
+}
+
+/**
+ * Parsuje dowolne równanie okręgu wpisane przez użytkownika, np.:
+ * (x - 2)^2 + (y + 1)^2 = 16, (x - 3)^2 + (y - 2)^2 = 0, x^2 + y^2 - 4x + 6y - 3 = 0
+ */
+export function parseCircleEquation(rawEq: string): ParsedCircle {
+  const cleaned = rawEq.trim();
+  if (!cleaned) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: 'Wpisz równanie okręgu, np. (x - 2)² + (y + 1)² = 16 lub = 0',
+    };
+  }
+
+  const parts = cleaned.split('=');
+  if (parts.length > 2) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: 'Równanie może zawierać tylko jeden znak "="',
+    };
+  }
+  const lhs = parts[0].trim();
+  const rhs = parts.length === 2 ? parts[1].trim() : '0';
+  if (!lhs || !rhs) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: 'Uzupełnij obie strony równania okręgu',
+    };
+  }
+
+  const diffExpr = `(${lhs}) - (${rhs})`;
+  const evalXY = (x: number, y: number) =>
+    evaluateExpression(diffExpr, { vars: { x, y }, splitImplicitVars: true });
+
+  const r00 = evalXY(0, 0);
+  if (r00.error || !Number.isFinite(r00.value)) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: r00.error || 'Błąd składni równania okręgu',
+    };
+  }
+
+  const f00 = r00.value;
+  const f10 = evalXY(1, 0).value;
+  const fm10 = evalXY(-1, 0).value;
+  const f01 = evalXY(0, 1).value;
+  const f0m1 = evalXY(0, -1).value;
+  const f11 = evalXY(1, 1).value;
+
+  if (![f10, fm10, f01, f0m1, f11].every(Number.isFinite)) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: 'Nieprawidłowe wartości w równaniu',
+    };
+  }
+
+  // F(x, y) = A x² + B xy + C y² + D x + E y + F0
+  const F0 = f00;
+  const A = (f10 + fm10 - 2 * F0) / 2;
+  const D = (f10 - fm10) / 2;
+  const C = (f01 + f0m1 - 2 * F0) / 2;
+  const E = (f01 - f0m1) / 2;
+  const B = f11 - A - C - D - E - F0;
+
+  // Weryfikacja, czy F(x, y) jest dokładnie wielomianem stopnia 2
+  const checkPts: [number, number][] = [
+    [2, -1],
+    [-1.5, 2.5],
+  ];
+  for (const [cx, cy] of checkPts) {
+    const actual = evalXY(cx, cy).value;
+    const expected = A * cx * cx + B * cx * cy + C * cy * cy + D * cx + E * cy + F0;
+    if (!Number.isFinite(actual) || Math.abs(actual - expected) > 1e-5) {
+      return {
+        valid: false,
+        isPoint: false,
+        a: 0,
+        b: 0,
+        r: 0,
+        canonicalEq: '',
+        generalEq: '',
+        error: 'To równanie nie jest równaniem okręgu (stopień ≠ 2)',
+      };
+    }
+  }
+
+  if (Math.abs(A) < 1e-9 || Math.abs(A - C) > 1e-5 || Math.abs(B) > 1e-5) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: 0,
+      b: 0,
+      r: 0,
+      canonicalEq: '',
+      generalEq: '',
+      error: 'Współczynniki przy x² i y² muszą być równe i niezerowe (brak wyrazu xy)',
+    };
+  }
+
+  const dNorm = D / A;
+  const eNorm = E / A;
+  const fNorm = F0 / A;
+  const centerA = Math.abs(dNorm) < 1e-12 ? 0 : -dNorm / 2;
+  const centerB = Math.abs(eNorm) < 1e-12 ? 0 : -eNorm / 2;
+  const rSq = centerA * centerA + centerB * centerB - fNorm;
+
+  const fmtPart = (v: number, sym: string) =>
+    Math.abs(v) < 1e-10 ? sym : v > 0 ? `(${sym} − ${formatNumber(v)})` : `(${sym} + ${formatNumber(-v)})`;
+  const fmtLinear = (coef: number, sym: string) =>
+    Math.abs(coef) < 1e-10 ? '' : coef > 0 ? ` + ${formatNumber(coef)}${sym}` : ` − ${formatNumber(-coef)}${sym}`;
+  const fmtConst = (val: number) =>
+    Math.abs(val) < 1e-10 ? '' : val > 0 ? ` + ${formatNumber(val)}` : ` − ${formatNumber(-val)}`;
+
+  if (rSq < -1e-9) {
+    return {
+      valid: false,
+      isPoint: false,
+      a: centerA,
+      b: centerB,
+      r: 0,
+      canonicalEq: `${fmtPart(centerA, 'x')}² + ${fmtPart(centerB, 'y')}² = ${formatNumber(rSq)}`,
+      generalEq: `x² + y²${fmtLinear(dNorm, 'x')}${fmtLinear(eNorm, 'y')}${fmtConst(fNorm)} = 0`,
+      error: `Brak okręgu na płaszczyźnie rzeczywistej (r² = ${formatNumber(rSq)} < 0)`,
+    };
+  }
+
+  const isPoint = Math.abs(rSq) <= 1e-9;
+  const r = isPoint ? 0 : Math.sqrt(rSq);
+  const canonicalEq = `${fmtPart(centerA, 'x')}² + ${fmtPart(centerB, 'y')}² = ${isPoint ? '0' : formatNumber(rSq)}`;
+  const generalEq = `x² + y²${fmtLinear(dNorm, 'x')}${fmtLinear(eNorm, 'y')}${fmtConst(fNorm)} = 0`;
+
+  return {
+    valid: true,
+    isPoint,
+    a: centerA,
+    b: centerB,
+    r,
+    canonicalEq,
+    generalEq,
+  };
+}
+
+/**
+ * Znajduje punkty przecięcia dwóch funkcji f1(x) i f2(x) w zadanym przedziale [xMin, xMax].
+ */
+export function findFunctionIntersections(
+  expr1: string,
+  expr2: string,
+  xMin: number,
+  xMax: number,
+  angleMode: AngleMode = 'RAD'
+): { x: number; y: number }[] {
+  if (!expr1.trim() || !expr2.trim() || xMax <= xMin) return [];
+  const diffExpr = `(${expr1}) - (${expr2})`;
+  const candidateXs = findNumericRoots(diffExpr, xMin, xMax, 450, angleMode);
+  const intersections: { x: number; y: number }[] = [];
+
+  for (const rx of candidateXs) {
+    const r1 = evaluateExpression(expr1, { angleMode, x: rx }).value;
+    const r2 = evaluateExpression(expr2, { angleMode, x: rx }).value;
+    if (!Number.isFinite(r1) || !Number.isFinite(r2)) continue;
+    if (Math.abs(r1 - r2) > 1e-2 || Math.abs(r1) > 1e5) continue;
+
+    const cleanX = Math.abs(rx) < 1e-9 ? 0 : Math.abs(rx - Math.round(rx)) < 1e-7 ? Math.round(rx) : rx;
+    const cleanY = Math.abs(r1) < 1e-9 ? 0 : Math.abs(r1 - Math.round(r1)) < 1e-7 ? Math.round(r1) : r1;
+
+    if (!intersections.some((p) => Math.hypot(p.x - cleanX, p.y - cleanY) < 1e-3)) {
+      intersections.push({ x: cleanX, y: cleanY });
+      if (intersections.length >= 12) break;
+    }
+  }
+
+  return intersections.sort((p1, p2) => p1.x - p2.x);
 }
 
 function findNumericRoots(
