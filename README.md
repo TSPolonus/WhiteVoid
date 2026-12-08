@@ -46,9 +46,10 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 - WhiteVoid automatycznie zamieni odręczny szkic w idealny kształt geometryczny i pozwoli od razu dopasować jego wierzchołki lub rozmiar przed puszczeniem rysika/myszy oraz po jego zakończeniu.
 
 ### 4. Zaznaczanie, edycja i transformacja obiektów
-- Zaznaczanie pojedynczych obiektów lub zaznaczanie grupowe ramką.
-- Przesuwanie, obrót o dowolny kąt za pomocą uchwytu lub skokowo o `90°`, duplikowanie, zmiana kolejności warstw (*Na wierzch* / *Pod spód*) oraz szybka zmiana koloru z paska zaznaczenia.
-- Skalowanie narożnikami i bokami — przytrzymanie klawisza `Shift` na komputerze zachowuje dokładne proporcje obiektu.
+- Zaznaczanie pojedynczych obiektów lub zaznaczanie grupowe ramką — zaznaczoną grupę można chwycić i przesuwać w dowolnym miejscu jej pola roboczego (nie trzeba trafiać w konkretną linię).
+- **Grupowanie i rozgrupowywanie (`Grupuj` / `Rozgrupuj`, `Ctrl+G` / `Ctrl+Shift+G`):** trwałe łączenie wielu zaznaczonych obiektów (kresek, kształtów, obrazków i tekstu) w jeden wspólny obiekt z ciągłym obramowaniem.
+- Jednoczesne **skalowanie i obrót całych grup** (zarówno płynnie uchwytem wokół wspólnego środka grupy, jak i skokowo o `90°`), a także duplikowanie, zmiana kolejności warstw (*Na wierzch* / *Pod spód*) oraz szybka zmiana koloru z paska zaznaczenia.
+- Skalowanie narożnikami i bokami — przytrzymanie klawisza `Shift` zachowuje dokładne proporcje pojedynczych obiektów i całych grup (oraz przyciąga obrót co `15°`).
 - Dla okręgów: precyzyjna zmiana promienia (w pikselach) bezpośrednio w pływającym pasku narzędzi lub uchwytem na płótnie.
 
 ### 5. Współpraca na żywo (Lobby)

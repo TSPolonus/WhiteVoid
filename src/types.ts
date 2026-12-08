@@ -47,6 +47,7 @@ export interface StrokeElement {
   opacity: number;
   timestamp: number;
   userId?: string;
+  groupId?: string;
 }
 
 export interface GraphCurve {
@@ -80,6 +81,7 @@ export interface ShapeElement {
   graphCurves?: GraphCurve[];
   timestamp: number;
   userId?: string;
+  groupId?: string;
 }
 
 export interface ImageElement {
@@ -96,6 +98,7 @@ export interface ImageElement {
   rotation?: number;
   timestamp: number;
   userId?: string;
+  groupId?: string;
 }
 
 export type TextFontFamily = 'sans' | 'serif' | 'mono';
@@ -116,6 +119,7 @@ export interface TextElement {
   rotation?: number;
   timestamp: number;
   userId?: string;
+  groupId?: string;
 }
 
 export type CanvasElement = StrokeElement | ShapeElement | ImageElement | TextElement;

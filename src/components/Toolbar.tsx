@@ -43,6 +43,8 @@ import {
   Type,
   Bold,
   Italic,
+  Group,
+  Ungroup,
 } from 'lucide-react';
 import type { Tool, ShapeType, BoardSettings, ToolSettings, CanvasElement } from '../types';
 
@@ -59,6 +61,9 @@ interface ToolbarProps {
   selectedElementId: string | null;
   selectedElement?: CanvasElement | null;
   selectedCount: number;
+  isGroupSelected?: boolean;
+  canGroup?: boolean;
+  canUngroup?: boolean;
   isTouchDevice: boolean;
   onToolChange: (tool: Tool) => void;
   onShapeChange: (shape: ShapeType) => void;
@@ -82,6 +87,8 @@ interface ToolbarProps {
   onSendToBack: () => void;
   onUpdateCircleRadius?: (radius: number) => void;
   onUpdateSelectedColor?: (color: string) => void;
+  onGroupSelected?: () => void;
+  onUngroupSelected?: () => void;
   isCalculatorOpen?: boolean;
   onToggleCalculator?: () => void;
   isInLobby: boolean;
@@ -352,6 +359,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   selectedElementId,
   selectedElement,
   selectedCount,
+  isGroupSelected,
+  canGroup,
+  canUngroup,
   isTouchDevice,
   onToolChange,
   onShapeChange,
@@ -375,6 +385,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onSendToBack,
   onUpdateCircleRadius,
   onUpdateSelectedColor,
+  onGroupSelected,
+  onUngroupSelected,
   isCalculatorOpen,
   onToggleCalculator,
   isInLobby,
@@ -669,9 +681,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            {selectedCount > 1
-              ? `${selectedCount} zaznaczonych`
-              : selectedElement?.type === 'image'
+            {isGroupSelected
+              ? `Grupa (${selectedCount})`
+              : selectedCount > 1
+                ? `${selectedCount} zaznaczonych`
+                : selectedElement?.type === 'image'
                 ? 'Obrazek'
                 : selectedElement?.type === 'text'
                   ? 'Tekst'
@@ -827,6 +841,30 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <RotateCw size={14} color="#38bdf8" />
             <span>Obróć 90°</span>
           </button>
+
+          {canGroup && onGroupSelected && (
+            <button
+              className="glass-btn"
+              onClick={onGroupSelected}
+              title="Grupuj zaznaczone obiekty w jeden (Ctrl+G)"
+              style={{ padding: '5px 9px', fontSize: 12, gap: 5, borderRadius: 9 }}
+            >
+              <Group size={14} color="#38bdf8" />
+              <span>Grupuj</span>
+            </button>
+          )}
+
+          {canUngroup && onUngroupSelected && (
+            <button
+              className="glass-btn"
+              onClick={onUngroupSelected}
+              title="Rozgrupuj obiekty (Ctrl+Shift+G)"
+              style={{ padding: '5px 9px', fontSize: 12, gap: 5, borderRadius: 9 }}
+            >
+              <Ungroup size={14} color="#fbbf24" />
+              <span>Rozgrupuj</span>
+            </button>
+          )}
 
           <button
             className="glass-btn"

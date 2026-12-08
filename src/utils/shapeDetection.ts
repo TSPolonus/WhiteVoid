@@ -331,33 +331,47 @@ function detectOpenAngle(pts: Point[], bboxDiag: number): DetectedShapeResult | 
   const arm2 = pts.slice(cornerIdx);
   const arm1Len = distance(p0, corner);
   const arm2Len = distance(corner, pn);
-  if (arm1Len < 20 || arm2Len < 20) return null;
+  if (arm1Len < 18 || arm2Len < 18) return null;
+
+  // Zabezpieczenie przed rozpoznaniem domkniętej pętli jako kąta otwartego
+  if (distance(p0, pn) < Math.max(16, Math.min(arm1Len, arm2Len) * 0.12)) {
+    return null;
+  }
 
   const cornerAngle = getVertexAngle(p0, corner, pn);
-  if (cornerAngle < 15 || cornerAngle > 164) return null;
+  if (cornerAngle < 10 || cornerAngle > 168) return null;
 
   let maxDev1 = 0;
+  let sqSum1 = 0;
   for (const p of arm1) {
     const d = distanceToSegment(p, p0, corner);
     if (d > maxDev1) maxDev1 = d;
+    sqSum1 += d * d;
   }
+  const rmsDev1 = Math.sqrt(sqSum1 / Math.max(1, arm1.length));
+
   let maxDev2 = 0;
+  let sqSum2 = 0;
   for (const p of arm2) {
     const d = distanceToSegment(p, corner, pn);
     if (d > maxDev2) maxDev2 = d;
+    sqSum2 += d * d;
   }
+  const rmsDev2 = Math.sqrt(sqSum2 / Math.max(1, arm2.length));
 
   if (
-    maxDev1 >= Math.max(14, arm1Len * 0.16) ||
-    pathLength(arm1) / Math.max(1, arm1Len) >= 1.22 ||
-    maxDev2 >= Math.max(14, arm2Len * 0.16) ||
-    pathLength(arm2) / Math.max(1, arm2Len) >= 1.22
+    maxDev1 >= Math.max(18, arm1Len * 0.18) ||
+    rmsDev1 >= Math.max(10, arm1Len * 0.10) ||
+    pathLength(arm1) / Math.max(1, arm1Len) >= 1.28 ||
+    maxDev2 >= Math.max(18, arm2Len * 0.18) ||
+    rmsDev2 >= Math.max(10, arm2Len * 0.10) ||
+    pathLength(arm2) / Math.max(1, arm2Len) >= 1.28
   ) {
     return null;
   }
 
-  // Nie przechwytuj strzałki rysowanej jednym pociągnięciem
-  if (cornerAngle < 55 && arm2Len < arm1Len * 0.40 && arm2Len < bboxDiag * 0.35) {
+  // Nie przechwytuj typowej strzałki (bardzo mały grot na końcu długiego ramienia)
+  if (cornerAngle < 48 && arm2Len < arm1Len * 0.28 && arm2Len < bboxDiag * 0.28) {
     return null;
   }
 
@@ -391,6 +405,35 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
 
   let bb = bboxFromPoints(points);
   let bboxDiag = Math.hypot(bb.width, bb.height);
+
+  // Sprawdź prostą linię lub otwarty kąt ZANIM przycinanie ogona lub test domknięcia zamkną go w trójkąt
+  const rawP0 = points[0];
+  const rawPn = points[points.length - 1];
+  const rawStartEnd = distance(rawP0, rawPn);
+
+  let rawMaxLineDist = 0;
+  for (const p of points) {
+    const d = distanceToSegment(p, rawP0, rawPn);
+    if (d > rawMaxLineDist) rawMaxLineDist = d;
+  }
+  if (
+    rawMaxLineDist < Math.max(14, rawStartEnd * 0.15) &&
+    totalLen / Math.max(1, rawStartEnd) < 1.25
+  ) {
+    return {
+      shapeType: 'line',
+      x: Math.min(rawP0.x, rawPn.x),
+      y: Math.min(rawP0.y, rawPn.y),
+      width: Math.max(1, Math.abs(rawPn.x - rawP0.x)),
+      height: Math.max(1, Math.abs(rawPn.y - rawP0.y)),
+      points: [rawP0, rawPn],
+    };
+  }
+
+  const preOpenAngle = detectOpenAngle(points, bboxDiag);
+  if (preOpenAngle) {
+    return preOpenAngle;
+  }
 
   // Przycinanie ogona (overshoot): jeśli ostatnie 25% punktów przechodzi blisko p0, obetnij ogon
   let trimmedPoints = points;
@@ -609,8 +652,30 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
     verts = rdpVerts;
   }
 
-  // 5. TRÓJKĄT
+  // 5. TRÓJKĄT (nigdy nie domykaj otwartego kąta w trójkąt!)
   if (verts.length === 3) {
+    if (!hasOvershoot && startEndDist > Math.max(42, totalLen * 0.18)) {
+      let cornerIdx = Math.floor(points.length / 2);
+      let maxDist = -1;
+      for (let i = 1; i < points.length - 1; i++) {
+        const d = distanceToSegment(points[i], rawP0, rawPn);
+        if (d > maxDist) {
+          maxDist = d;
+          cornerIdx = i;
+        }
+      }
+      const angleVerts = [rawP0, points[cornerIdx], rawPn];
+      const abb = bboxFromPoints(angleVerts);
+      return {
+        shapeType: 'angle',
+        x: abb.minX,
+        y: abb.minY,
+        width: abb.width,
+        height: abb.height,
+        points: angleVerts,
+      };
+    }
+
     const vbb = bboxFromPoints(verts);
     return {
       shapeType: 'triangle',

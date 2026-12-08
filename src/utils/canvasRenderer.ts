@@ -1310,9 +1310,19 @@ export function drawSelectionBox(
     ctx.translate(-cx, -cy);
   }
 
+  const isGrouped =
+    elements.length > 1 &&
+    !!elements[0].groupId &&
+    elements.every((el) => el.groupId === elements[0].groupId);
+
+  if (elements.length > 1) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+    ctx.fillRect(x, y, w, h);
+  }
+
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 1.5 / transform.scale;
-  ctx.setLineDash([4 / transform.scale, 4 / transform.scale]);
+  ctx.setLineDash(isGrouped ? [] : [4 / transform.scale, 4 / transform.scale]);
   ctx.strokeRect(x, y, w, h);
 
   // Resize handles
@@ -1430,48 +1440,52 @@ export function drawSelectionBox(
 
       for (let i = 0; i < N; i++) {
         const pCurr = vertices[i];
-        const pPrev = vertices[(i - 1 + N) % N];
-        const pNext = vertices[(i + 1) % N];
+        const showAngleBadge = shape.shapeType !== 'angle' || i === 1;
 
-        // Oblicz kąt przy tym wierzchołku
-        const a1 = Math.atan2(pPrev.y - pCurr.y, pPrev.x - pCurr.x);
-        const a2 = Math.atan2(pNext.y - pCurr.y, pNext.x - pCurr.x);
-        let angleDeg = Math.round(Math.abs(a1 - a2) * (180 / Math.PI));
-        if (angleDeg > 180) angleDeg = 360 - angleDeg;
+        if (showAngleBadge) {
+          const pPrev = vertices[(i - 1 + N) % N];
+          const pNext = vertices[(i + 1) % N];
 
-        // Łuk kąta przy narożniku
-        const arcR = 15 / transform.scale;
-        ctx.beginPath();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
-        ctx.lineWidth = 1.5 / transform.scale;
-        ctx.setLineDash([2 / transform.scale, 2 / transform.scale]);
-        ctx.arc(pCurr.x, pCurr.y, arcR, Math.min(a1, a2), Math.max(a1, a2));
-        ctx.stroke();
-        ctx.setLineDash([]);
+          // Oblicz kąt przy tym wierzchołku
+          const a1 = Math.atan2(pPrev.y - pCurr.y, pPrev.x - pCurr.x);
+          const a2 = Math.atan2(pNext.y - pCurr.y, pNext.x - pCurr.x);
+          let angleDeg = Math.round(Math.abs(a1 - a2) * (180 / Math.PI));
+          if (angleDeg > 180) angleDeg = 360 - angleDeg;
 
-        // Etykieta kąta w stopniach (np. 90°, 60°, 120°)
-        const angleText = `${angleDeg}°`;
-        ctx.font = `bold ${Math.max(9, Math.round(10 / transform.scale))}px sans-serif`;
-        const tWidth = ctx.measureText(angleText).width;
+          // Łuk kąta przy narożniku
+          const arcR = 15 / transform.scale;
+          ctx.beginPath();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+          ctx.lineWidth = 1.5 / transform.scale;
+          ctx.setLineDash([2 / transform.scale, 2 / transform.scale]);
+          ctx.arc(pCurr.x, pCurr.y, arcR, Math.min(a1, a2), Math.max(a1, a2));
+          ctx.stroke();
+          ctx.setLineDash([]);
 
-        let bisect = (a1 + a2) / 2;
-        if (Math.abs(a1 - a2) > Math.PI) bisect += Math.PI;
-        const badgeDist = 24 / transform.scale;
-        const bx = pCurr.x + Math.cos(bisect) * badgeDist;
-        const by = pCurr.y + Math.sin(bisect) * badgeDist;
+          // Etykieta kąta w stopniach (np. 90°, 60°, 120°)
+          const angleText = `${angleDeg}°`;
+          ctx.font = `bold ${Math.max(9, Math.round(10 / transform.scale))}px sans-serif`;
+          const tWidth = ctx.measureText(angleText).width;
 
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
-        ctx.lineWidth = 1 / transform.scale;
-        ctx.beginPath();
-        ctx.rect(bx - tWidth / 2 - 3 / transform.scale, by - 6 / transform.scale, tWidth + 6 / transform.scale, 13 / transform.scale);
-        ctx.fill();
-        ctx.stroke();
+          let bisect = (a1 + a2) / 2;
+          if (Math.abs(a1 - a2) > Math.PI) bisect += Math.PI;
+          const badgeDist = 24 / transform.scale;
+          const bx = pCurr.x + Math.cos(bisect) * badgeDist;
+          const by = pCurr.y + Math.sin(bisect) * badgeDist;
 
-        ctx.fillStyle = '#38bdf8';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(angleText, bx, by);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+          ctx.lineWidth = 1 / transform.scale;
+          ctx.beginPath();
+          ctx.rect(bx - tWidth / 2 - 3 / transform.scale, by - 6 / transform.scale, tWidth + 6 / transform.scale, 13 / transform.scale);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#38bdf8';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(angleText, bx, by);
+        }
 
         // Punkt zaczepu na róg (Corner Anchor Point)
         ctx.beginPath();

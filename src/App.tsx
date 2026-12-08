@@ -66,6 +66,75 @@ function detectTouchDevice(): boolean {
   return coarsePointer || mobileUA || touchOnly;
 }
 
+function expandSelectionWithGroups(ids: string[], allElements: CanvasElement[]): string[] {
+  if (ids.length === 0) return [];
+  const idSet = new Set(ids);
+  const groupIds = new Set<string>();
+  for (const el of allElements) {
+    if (idSet.has(el.id) && el.groupId) {
+      groupIds.add(el.groupId);
+    }
+  }
+  if (groupIds.size === 0) return ids;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const el of allElements) {
+    if (idSet.has(el.id) || (el.groupId && groupIds.has(el.groupId))) {
+      if (!seen.has(el.id)) {
+        seen.add(el.id);
+        result.push(el.id);
+      }
+    }
+  }
+  return result;
+}
+
+function rotateElementAroundCenter(
+  el: CanvasElement,
+  cx: number,
+  cy: number,
+  deltaDeg: number
+): CanvasElement {
+  const rad = (deltaDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rotPt = (p: Point): Point => ({
+    x: cx + (p.x - cx) * cos - (p.y - cy) * sin,
+    y: cy + (p.x - cx) * sin + (p.y - cy) * cos,
+  });
+
+  if (el.type === 'stroke') {
+    return {
+      ...el,
+      points: el.points.map(rotPt),
+    };
+  }
+
+  const elCx = el.x + el.width / 2;
+  const elCy = el.y + el.height / 2;
+  const newCenter = rotPt({ x: elCx, y: elCy });
+  const dx = newCenter.x - elCx;
+  const dy = newCenter.y - elCy;
+  const nextRot = (((el.rotation || 0) + deltaDeg) % 360 + 360) % 360;
+
+  if (el.type === 'shape') {
+    return {
+      ...el,
+      x: el.x + dx,
+      y: el.y + dy,
+      rotation: nextRot,
+      ...(el.points ? { points: el.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}),
+    };
+  }
+
+  return {
+    ...el,
+    x: el.x + dx,
+    y: el.y + dy,
+    rotation: nextRot,
+  };
+}
+
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
@@ -188,6 +257,8 @@ export const App: React.FC = () => {
 
   // Multi-touch gestures & Two-finger double-tap to undo (ONLY stores touch pointers, never pen/mouse)
   const activeTouchPointers = useRef<Map<number, { pt: Point; time: number }>>(new Map());
+  const touchPanStartRef = useRef<Point | null>(null);
+  const touchPanPointerIdRef = useRef<number | null>(null);
   const initialPinchDist = useRef<number | null>(null);
   const initialScale = useRef<number>(1);
   const isSpacePressed = useRef<boolean>(false);
@@ -908,6 +979,13 @@ export const App: React.FC = () => {
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'y') {
         e.preventDefault();
         handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleUngroupSelected();
+        } else {
+          handleGroupSelected();
+        }
       } else if (e.code === 'Space' && !isSpacePressed.current) {
         isSpacePressed.current = true;
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -951,6 +1029,8 @@ export const App: React.FC = () => {
 
     const handleWindowReset = () => {
       activeTouchPointers.current.clear();
+      touchPanStartRef.current = null;
+      touchPanPointerIdRef.current = null;
       initialPinchDist.current = null;
       isSpacePressed.current = false;
     };
@@ -958,6 +1038,8 @@ export const App: React.FC = () => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
         activeTouchPointers.current.clear();
+        touchPanStartRef.current = null;
+        touchPanPointerIdRef.current = null;
         initialPinchDist.current = null;
       }
     };
@@ -1442,14 +1524,16 @@ export const App: React.FC = () => {
 
     if (isPen) {
       lastPenActivityTimeRef.current = now;
+      touchPanStartRef.current = null;
+      touchPanPointerIdRef.current = null;
     } else if (isTouch) {
-      const isLargePalm = e.width > 30 || e.height > 30;
-      if (isLargePalm && currentTool !== 'select' && currentTool !== 'hand') {
+      const isExtremePalm = e.width > 65 || e.height > 65;
+      if (isExtremePalm && !boardSettings.palmRejection && isDrawingRef.current) {
         return;
       }
       if (
         boardSettings.palmRejection &&
-        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 400)
+        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 80)
       ) {
         return;
       }
@@ -1554,9 +1638,22 @@ export const App: React.FC = () => {
         }
       }
 
+      const selectedBBox = selectedElements.length > 0 ? getCombinedBBox(selectedElements) : null;
+      const pad = 8;
+      const isInsideSelectedBBox =
+        !!selectedBBox &&
+        worldPos.x >= selectedBBox.minX - pad &&
+        worldPos.x <= selectedBBox.maxX + pad &&
+        worldPos.y >= selectedBBox.minY - pad &&
+        worldPos.y <= selectedBBox.maxY + pad;
+
       // Check hit on existing elements
       const hit = liveElements.slice().reverse().find((el) => isPointInsideElement(worldPos, el));
-      if (autoReturnToPenFromSelectRef.current && !(hit && selectedElementIds.includes(hit.id))) {
+      if (
+        autoReturnToPenFromSelectRef.current &&
+        !isInsideSelectedBBox &&
+        !(hit && selectedElementIds.includes(hit.id))
+      ) {
         // Po wklejeniu obrazka kliknięcie obok odznacza go i wraca na pędzel
         autoReturnToPenFromSelectRef.current = false;
         setSelectedElementIds([]);
@@ -1577,11 +1674,23 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (hit) {
-        // Oblicz nową listę zaznaczonych ID lokalnie — NIE czekaj na setState (React batch!)
-        const newSelectedIds = selectedElementIds.includes(hit.id) ? selectedElementIds : [hit.id];
-        if (!selectedElementIds.includes(hit.id)) {
-          setSelectedElementIds([hit.id]);
+      const dragCurrentSelection =
+        (selectedElements.length > 1 && isInsideSelectedBBox) ||
+        (selectedElements.length === 1 && isInsideSelectedBBox && (!hit || hit.id === selectedElements[0].id));
+
+      if (dragCurrentSelection || hit) {
+        // Złapanie za pole robocze zaznaczonej grupy przesuwa całą grupę bez potrzeby trafiania w konkretną kreskę
+        const newSelectedIds = dragCurrentSelection
+          ? expandSelectionWithGroups(selectedElementIds, liveElements)
+          : selectedElementIds.includes(hit!.id)
+            ? expandSelectionWithGroups(selectedElementIds, liveElements)
+            : expandSelectionWithGroups([hit!.id], liveElements);
+
+        const selectionChanged =
+          newSelectedIds.length !== selectedElementIds.length ||
+          newSelectedIds.some((id, idx) => id !== selectedElementIds[idx]);
+        if (selectionChanged) {
+          setSelectedElementIds(newSelectedIds);
         }
         setDragStart(worldPos);
 
@@ -1613,6 +1722,8 @@ export const App: React.FC = () => {
 
     // 5. PALM REJECTION FOR DRAWING TOOLS:
     if (boardSettings.palmRejection && e.pointerType === 'touch') {
+      touchPanStartRef.current = screenPos;
+      touchPanPointerIdRef.current = e.pointerId;
       setDragStart(screenPos);
       return;
     }
@@ -1783,13 +1894,13 @@ export const App: React.FC = () => {
     if (e.pointerType === 'pen') {
       lastPenActivityTimeRef.current = now;
     } else if (e.pointerType === 'touch') {
-      const isLargePalm = e.width > 30 || e.height > 30;
-      if (isLargePalm && currentTool !== 'select' && currentTool !== 'hand') {
+      const isExtremePalm = e.width > 65 || e.height > 65;
+      if (isExtremePalm && !boardSettings.palmRejection && isDrawingRef.current) {
         return;
       }
       if (
         boardSettings.palmRejection &&
-        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 400)
+        (activeDrawingPointerTypeRef.current === 'pen' || now - lastPenActivityTimeRef.current < 80)
       ) {
         return;
       }
@@ -1860,14 +1971,24 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Palm rejection touch pan or Hand tool drag
-    const isPalmTouchPan =
+    // Synchronous tablet finger pan when Palm Rejection is enabled in drawing tools
+    if (
+      touchPanStartRef.current &&
+      touchPanPointerIdRef.current === e.pointerId &&
       boardSettings.palmRejection &&
       e.pointerType === 'touch' &&
       currentTool !== 'select' &&
-      activeDrawingPointerTypeRef.current !== 'pen' &&
-      now - lastPenActivityTimeRef.current >= 400;
-    if (dragStart && (isPalmTouchPan || isSpacePressed.current || currentTool === 'hand' || e.buttons === 4)) {
+      activeDrawingPointerTypeRef.current !== 'pen'
+    ) {
+      const dx = screenPos.x - touchPanStartRef.current.x;
+      const dy = screenPos.y - touchPanStartRef.current.y;
+      setTransform((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
+      touchPanStartRef.current = screenPos;
+      return;
+    }
+
+    // Hand tool / Spacebar / Middle-click pan
+    if (dragStart && (isSpacePressed.current || currentTool === 'hand' || e.buttons === 4)) {
       const dx = screenPos.x - dragStart.x;
       const dy = screenPos.y - dragStart.y;
       setTransform((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
@@ -1881,27 +2002,108 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Rescaling / Free Rotating / Vertex Dragging / Radius Changing
+    // Rescaling / Free Rotating / Vertex Dragging / Radius Changing (single & multi-object groups)
     if (currentTool === 'select' && selectedElementIds.length > 0 && activeResizeHandle && dragStart && initialBBox) {
       const dx = worldPos.x - dragStart.x;
       const dy = worldPos.y - dragStart.y;
+      const isMultiSelect = selectedElementIds.length > 1;
+
+      if (activeResizeHandle === 'rotate') {
+        const cx = initialBBox.x + initialBBox.width / 2;
+        const cy = initialBBox.y + initialBBox.height / 2;
+        const startAng = Math.atan2(dragStart.y - cy, dragStart.x - cx);
+        const currAng = Math.atan2(worldPos.y - cy, worldPos.x - cx);
+        let deltaDeg = Math.round(((currAng - startAng) * 180) / Math.PI);
+        if (e.shiftKey) {
+          deltaDeg = Math.round(deltaDeg / 15) * 15;
+        }
+        const displayDeg = isMultiSelect
+          ? ((deltaDeg % 360) + 360) % 360
+          : ((((resizedInitialElementsRef.current[0] as any)?.rotation || 0) + deltaDeg) % 360 + 360) % 360;
+        setActiveRotationAngle(displayDeg);
+
+        setElements((prev) => {
+          const next = prev.map((el) => {
+            if (!selectedElementIds.includes(el.id)) return el;
+            const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) || el;
+            return rotateElementAroundCenter(initEl, cx, cy, deltaDeg);
+          });
+          elementsRef.current = next;
+          return next;
+        });
+        return;
+      }
+
+      // Compute transformed group box once for standard resize handles (tl, t, tr, r, br, b, bl, l)
+      let newX = initialBBox.x;
+      let newY = initialBBox.y;
+      let newW = initialBBox.width;
+      let newH = initialBBox.height;
+
+      if (activeResizeHandle.includes('r')) newW = Math.max(20, initialBBox.width + dx);
+      if (activeResizeHandle.includes('b')) newH = Math.max(20, initialBBox.height + dy);
+      if (activeResizeHandle.includes('l')) {
+        newW = Math.max(20, initialBBox.width - dx);
+        newX = initialBBox.x + initialBBox.width - newW;
+      }
+      if (activeResizeHandle.includes('t')) {
+        newH = Math.max(20, initialBBox.height - dy);
+        newY = initialBBox.y + initialBBox.height - newH;
+      }
+
+      // Zachowanie proporcji podczas trzymania klawisza Shift
+      if (e.shiftKey && initialBBox.width > 0 && initialBBox.height > 0) {
+        const minScale = Math.max(20 / initialBBox.width, 20 / initialBBox.height);
+        const isCorner =
+          (activeResizeHandle.includes('l') || activeResizeHandle.includes('r')) &&
+          (activeResizeHandle.includes('t') || activeResizeHandle.includes('b'));
+
+        if (isCorner) {
+          const scaleW = newW / initialBBox.width;
+          const scaleH = newH / initialBBox.height;
+          const uniformScale = Math.max(
+            minScale,
+            Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH
+          );
+          newW = initialBBox.width * uniformScale;
+          newH = initialBBox.height * uniformScale;
+          newX = activeResizeHandle.includes('l')
+            ? initialBBox.x + initialBBox.width - newW
+            : initialBBox.x;
+          newY = activeResizeHandle.includes('t')
+            ? initialBBox.y + initialBBox.height - newH
+            : initialBBox.y;
+        } else if (activeResizeHandle === 'l' || activeResizeHandle === 'r') {
+          const uniformScale = Math.max(minScale, newW / initialBBox.width);
+          newW = initialBBox.width * uniformScale;
+          newH = initialBBox.height * uniformScale;
+          if (activeResizeHandle === 'l') {
+            newX = initialBBox.x + initialBBox.width - newW;
+          }
+          newY = initialBBox.y + (initialBBox.height - newH) / 2;
+        } else if (activeResizeHandle === 't' || activeResizeHandle === 'b') {
+          const uniformScale = Math.max(minScale, newH / initialBBox.height);
+          newW = initialBBox.width * uniformScale;
+          newH = initialBBox.height * uniformScale;
+          if (activeResizeHandle === 't') {
+            newY = initialBBox.y + initialBBox.height - newH;
+          }
+          newX = initialBBox.x + (initialBBox.width - newW) / 2;
+        }
+      }
+
+      const safeInitW = Math.max(1, initialBBox.width);
+      const safeInitH = Math.max(1, initialBBox.height);
+      const scaleX = newW / safeInitW;
+      const scaleY = newH / safeInitH;
+      const groupUniformScale = Math.sqrt(scaleX * scaleY);
 
       setElements((prev) => {
         const next = prev.map((el) => {
           if (!selectedElementIds.includes(el.id)) return el;
+          const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) || el;
 
-          // Free rotation by ANY angle!
-          if (activeResizeHandle === 'rotate') {
-            const cx = initialBBox.x + initialBBox.width / 2;
-            const cy = initialBBox.y + initialBBox.height / 2;
-            const rad = Math.atan2(worldPos.y - cy, worldPos.x - cx);
-            let deg = Math.round((rad * 180) / Math.PI + 90);
-            if (deg < 0) deg += 360;
-            setActiveRotationAngle(deg);
-            return { ...el, rotation: deg };
-          }
-
-          // Interactive Circle Radius Dragging
+          // Interactive Circle Radius Dragging (single circle)
           if (activeResizeHandle === 'radius' && el.type === 'shape') {
             const cx = initialBBox.x + initialBBox.width / 2;
             const cy = initialBBox.y + initialBBox.height / 2;
@@ -1915,7 +2117,7 @@ export const App: React.FC = () => {
             };
           }
 
-          // Interactive Polygon Vertex / Corner Dragging
+          // Interactive Polygon Vertex / Corner Dragging (single shape)
           if (activeResizeHandle.startsWith('vertex_') && el.type === 'shape') {
             const vIdx = parseInt(activeResizeHandle.split('_')[1], 10);
             const vertices = el.points ? [...el.points] : getShapeVertices(el) ? [...getShapeVertices(el)!] : null;
@@ -1939,118 +2141,95 @@ export const App: React.FC = () => {
             }
           }
 
-          if (el.type === 'text') {
-            const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) as
-              | TextElement
-              | undefined;
-            const origEl = initEl || el;
-            let newW = initialBBox.width;
-            let newH = initialBBox.height;
-            if (activeResizeHandle.includes('r')) newW = Math.max(30, initialBBox.width + dx);
-            if (activeResizeHandle.includes('l')) newW = Math.max(30, initialBBox.width - dx);
-            if (activeResizeHandle.includes('b')) newH = Math.max(20, initialBBox.height + dy);
-            if (activeResizeHandle.includes('t')) newH = Math.max(20, initialBBox.height - dy);
+          if (initEl.type === 'text' && !isMultiSelect) {
+            let tW = initialBBox.width;
+            let tH = initialBBox.height;
+            if (activeResizeHandle.includes('r')) tW = Math.max(30, initialBBox.width + dx);
+            if (activeResizeHandle.includes('l')) tW = Math.max(30, initialBBox.width - dx);
+            if (activeResizeHandle.includes('b')) tH = Math.max(20, initialBBox.height + dy);
+            if (activeResizeHandle.includes('t')) tH = Math.max(20, initialBBox.height - dy);
 
-            const scaleW = initialBBox.width > 0 ? newW / initialBBox.width : 1;
-            const scaleH = initialBBox.height > 0 ? newH / initialBBox.height : 1;
+            const tScaleW = initialBBox.width > 0 ? tW / initialBBox.width : 1;
+            const tScaleH = initialBBox.height > 0 ? tH / initialBBox.height : 1;
             const uniformScale =
               activeResizeHandle === 'l' || activeResizeHandle === 'r'
-                ? scaleW
+                ? tScaleW
                 : activeResizeHandle === 't' || activeResizeHandle === 'b'
-                  ? scaleH
-                  : Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)
-                    ? scaleW
-                    : scaleH;
-            const nextFontSize = Math.max(10, Math.min(240, origEl.fontSize * uniformScale));
-            const dims = measureTextDimensions(el.text, nextFontSize, el.fontFamily, el.bold, el.italic);
-            const newX = activeResizeHandle.includes('l')
+                  ? tScaleH
+                  : Math.abs(tScaleW - 1) >= Math.abs(tScaleH - 1)
+                    ? tScaleW
+                    : tScaleH;
+            const nextFontSize = Math.max(10, Math.min(240, initEl.fontSize * uniformScale));
+            const dims = measureTextDimensions(initEl.text, nextFontSize, initEl.fontFamily, initEl.bold, initEl.italic);
+            const tX = activeResizeHandle.includes('l')
               ? initialBBox.x + initialBBox.width - dims.width
               : initialBBox.x;
-            const newY = activeResizeHandle.includes('t')
+            const tY = activeResizeHandle.includes('t')
               ? initialBBox.y + initialBBox.height - dims.height
               : initialBBox.y;
 
             return {
-              ...el,
-              x: newX,
-              y: newY,
+              ...initEl,
+              x: tX,
+              y: tY,
               fontSize: nextFontSize,
               width: dims.width,
               height: dims.height,
             };
           }
 
-          if (el.type === 'shape' || el.type === 'image') {
-            let newX = initialBBox.x;
-            let newY = initialBBox.y;
-            let newW = initialBBox.width;
-            let newH = initialBBox.height;
-
-            if (activeResizeHandle.includes('r')) newW = Math.max(20, initialBBox.width + dx);
-            if (activeResizeHandle.includes('b')) newH = Math.max(20, initialBBox.height + dy);
-            if (activeResizeHandle.includes('l')) {
-              newW = Math.max(20, initialBBox.width - dx);
-              newX = initialBBox.x + initialBBox.width - newW;
-            }
-            if (activeResizeHandle.includes('t')) {
-              newH = Math.max(20, initialBBox.height - dy);
-              newY = initialBBox.y + initialBBox.height - newH;
-            }
-
-            // Zachowanie proporcji podczas trzymania klawisza Shift
-            if (e.shiftKey && initialBBox.width > 0 && initialBBox.height > 0) {
-              const minScale = Math.max(20 / initialBBox.width, 20 / initialBBox.height);
-              const isCorner =
-                (activeResizeHandle.includes('l') || activeResizeHandle.includes('r')) &&
-                (activeResizeHandle.includes('t') || activeResizeHandle.includes('b'));
-
-              if (isCorner) {
-                const scaleW = newW / initialBBox.width;
-                const scaleH = newH / initialBBox.height;
-                const uniformScale = Math.max(
-                  minScale,
-                  Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH
-                );
-                newW = initialBBox.width * uniformScale;
-                newH = initialBBox.height * uniformScale;
-                newX = activeResizeHandle.includes('l')
-                  ? initialBBox.x + initialBBox.width - newW
-                  : initialBBox.x;
-                newY = activeResizeHandle.includes('t')
-                  ? initialBBox.y + initialBBox.height - newH
-                  : initialBBox.y;
-              } else if (activeResizeHandle === 'l' || activeResizeHandle === 'r') {
-                const uniformScale = Math.max(minScale, newW / initialBBox.width);
-                newW = initialBBox.width * uniformScale;
-                newH = initialBBox.height * uniformScale;
-                if (activeResizeHandle === 'l') {
-                  newX = initialBBox.x + initialBBox.width - newW;
-                }
-                newY = initialBBox.y + (initialBBox.height - newH) / 2;
-              } else if (activeResizeHandle === 't' || activeResizeHandle === 'b') {
-                const uniformScale = Math.max(minScale, newH / initialBBox.height);
-                newW = initialBBox.width * uniformScale;
-                newH = initialBBox.height * uniformScale;
-                if (activeResizeHandle === 't') {
-                  newY = initialBBox.y + initialBBox.height - newH;
-                }
-                newX = initialBBox.x + (initialBBox.width - newW) / 2;
-              }
-            }
-
-            // Proporcjonalne skalowanie wierzchołków względem stanu początkowego (bez kumulacji błędów)
-            const initEl = resizedInitialElementsRef.current.find((item) => item.id === el.id) || el;
-            let newPoints = (initEl as ShapeElement).points;
-            if (newPoints && initialBBox.width > 0 && initialBBox.height > 0) {
-              const scaleX = newW / initialBBox.width;
-              const scaleY = newH / initialBBox.height;
-              newPoints = newPoints.map((p) => ({
+          if (initEl.type === 'stroke') {
+            return {
+              ...initEl,
+              points: initEl.points.map((p) => ({
                 x: newX + (p.x - initialBBox.x) * scaleX,
                 y: newY + (p.y - initialBBox.y) * scaleY,
-              }));
-            }
+              })),
+            };
+          }
 
-            return { ...el, x: newX, y: newY, width: newW, height: newH, ...(newPoints ? { points: newPoints } : {}) };
+          if (initEl.type === 'shape') {
+            const elNewX = newX + (initEl.x - initialBBox.x) * scaleX;
+            const elNewY = newY + (initEl.y - initialBBox.y) * scaleY;
+            const elNewW = Math.max(4, initEl.width * scaleX);
+            const elNewH = Math.max(4, initEl.height * scaleY);
+            const newPoints = initEl.points
+              ? initEl.points.map((p) => ({
+                  x: newX + (p.x - initialBBox.x) * scaleX,
+                  y: newY + (p.y - initialBBox.y) * scaleY,
+                }))
+              : undefined;
+            return {
+              ...initEl,
+              x: elNewX,
+              y: elNewY,
+              width: elNewW,
+              height: elNewH,
+              ...(newPoints ? { points: newPoints } : {}),
+            };
+          }
+
+          if (initEl.type === 'image') {
+            return {
+              ...initEl,
+              x: newX + (initEl.x - initialBBox.x) * scaleX,
+              y: newY + (initEl.y - initialBBox.y) * scaleY,
+              width: Math.max(8, initEl.width * scaleX),
+              height: Math.max(8, initEl.height * scaleY),
+            };
+          }
+
+          if (initEl.type === 'text') {
+            const nextFontSize = Math.max(8, Math.min(240, initEl.fontSize * groupUniformScale));
+            const dims = measureTextDimensions(initEl.text, nextFontSize, initEl.fontFamily, initEl.bold, initEl.italic);
+            return {
+              ...initEl,
+              x: newX + (initEl.x - initialBBox.x) * scaleX,
+              y: newY + (initEl.y - initialBBox.y) * scaleY,
+              fontSize: nextFontSize,
+              width: dims.width,
+              height: dims.height,
+            };
           }
           return el;
         });
@@ -2422,6 +2601,10 @@ export const App: React.FC = () => {
       if (activeTouchPointers.current.size < 2) {
         initialPinchDist.current = null;
       }
+      if (touchPanPointerIdRef.current === e.pointerId) {
+        touchPanStartRef.current = null;
+        touchPanPointerIdRef.current = null;
+      }
     }
 
     // Critical pointer isolation: stray palm/touch lift NEVER interrupts an active stylus stroke
@@ -2443,8 +2626,9 @@ export const App: React.FC = () => {
 
     // Marquee Area Selection Finished
     if (isMarqueeSelecting && marqueeBox) {
-      const selected = elements.filter((el) => isElementInsideBox(el, marqueeBox.start, marqueeBox.current));
-      setSelectedElementIds(selected.map((el) => el.id));
+      const liveElements = elementsRef.current;
+      const selected = liveElements.filter((el) => isElementInsideBox(el, marqueeBox.start, marqueeBox.current));
+      setSelectedElementIds(expandSelectionWithGroups(selected.map((el) => el.id), liveElements));
       setIsMarqueeSelecting(false);
       setMarqueeBox(null);
       return;
@@ -2487,12 +2671,17 @@ export const App: React.FC = () => {
       const hasChanged = beforeList.some((b) => {
         const a = afterList.find((el) => el.id === b.id);
         if (!a) return false;
+        if (a.type === 'stroke' && b.type === 'stroke') {
+          if (a.points.length !== b.points.length) return true;
+          return a.points.some((pt, idx) => pt.x !== b.points[idx]?.x || pt.y !== b.points[idx]?.y);
+        }
         return (
           (a as any).x !== (b as any).x ||
           (a as any).y !== (b as any).y ||
           (a as any).width !== (b as any).width ||
           (a as any).height !== (b as any).height ||
-          (a as any).rotation !== (b as any).rotation
+          (a as any).rotation !== (b as any).rotation ||
+          (a as any).fontSize !== (b as any).fontSize
         );
       });
       if (hasChanged && afterList.length > 0) {
@@ -2504,7 +2693,7 @@ export const App: React.FC = () => {
     if (currentTool === 'select' && selectedElementIds.length > 0) {
       // Broadcast each selected element's updated state
       for (const id of selectedElementIds) {
-        const updated = elements.find((e) => e.id === id);
+        const updated = elementsRef.current.find((e) => e.id === id);
         if (updated) {
           networkManagerRef.current?.broadcast({ type: 'element_update', element: updated });
         }
@@ -2730,15 +2919,27 @@ export const App: React.FC = () => {
     if (selectedElementIds.length === 0) return;
     const offset = 30;
     const clonedList: CanvasElement[] = [];
+    const groupIdMap = new Map<string, string>();
+    const mapGroupId = (oldGroupId?: string): string | undefined => {
+      if (!oldGroupId) return undefined;
+      let nextG = groupIdMap.get(oldGroupId);
+      if (!nextG) {
+        nextG = 'grp_' + Math.random().toString(36).substring(2, 9);
+        groupIdMap.set(oldGroupId, nextG);
+      }
+      return nextG;
+    };
 
     for (const id of selectedElementIds) {
-      const target = elements.find((el) => el.id === id);
+      const target = elementsRef.current.find((el) => el.id === id);
       if (!target) continue;
+      const newGroupId = mapGroupId(target.groupId);
 
       if (target.type === 'shape') {
         clonedList.push({
           ...target,
           id: 'shape_' + Math.random().toString(36).substring(2, 9),
+          groupId: newGroupId,
           x: target.x + offset,
           y: target.y + offset,
           points: target.points ? target.points.map((p) => ({ x: p.x + offset, y: p.y + offset })) : undefined,
@@ -2747,6 +2948,7 @@ export const App: React.FC = () => {
         const clonedImg: ImageElement = {
           ...target,
           id: 'img_' + Math.random().toString(36).substring(2, 9),
+          groupId: newGroupId,
           x: target.x + offset,
           y: target.y + offset,
         };
@@ -2758,6 +2960,7 @@ export const App: React.FC = () => {
         clonedList.push({
           ...target,
           id: 'text_' + Math.random().toString(36).substring(2, 9),
+          groupId: newGroupId,
           x: target.x + offset,
           y: target.y + offset,
         });
@@ -2765,6 +2968,7 @@ export const App: React.FC = () => {
         clonedList.push({
           ...target,
           id: 'stroke_' + Math.random().toString(36).substring(2, 9),
+          groupId: newGroupId,
           points: target.points.map((p) => ({ x: p.x + offset, y: p.y + offset })),
         });
       }
@@ -2772,7 +2976,7 @@ export const App: React.FC = () => {
 
     if (clonedList.length === 0) return;
     pushUndoAction({ type: 'add', elements: clonedList });
-    pushToHistory([...elements, ...clonedList]);
+    pushToHistory([...elementsRef.current, ...clonedList]);
     setSelectedElementIds(clonedList.map((c) => c.id));
     for (const clone of clonedList) {
       networkManagerRef.current?.broadcast({ type: 'element_add', element: clone });
@@ -2781,13 +2985,17 @@ export const App: React.FC = () => {
 
   const handleRotateSelected = () => {
     if (selectedElementIds.length === 0) return;
-    const before = elements
-      .filter((el) => selectedElementIds.includes(el.id))
-      .map((el) => JSON.parse(JSON.stringify(el)));
-    const updated = elements.map((el) => {
+    const liveElements = elementsRef.current;
+    const selected = liveElements.filter((el) => selectedElementIds.includes(el.id));
+    const combinedBBox = getCombinedBBox(selected);
+    if (!combinedBBox) return;
+
+    const cx = (combinedBBox.minX + combinedBBox.maxX) / 2;
+    const cy = (combinedBBox.minY + combinedBBox.maxY) / 2;
+    const before = selected.map((el) => JSON.parse(JSON.stringify(el)));
+    const updated = liveElements.map((el) => {
       if (!selectedElementIds.includes(el.id)) return el;
-      const currentRot = (el as any).rotation || 0;
-      return { ...el, rotation: (currentRot + 90) % 360 };
+      return rotateElementAroundCenter(el, cx, cy, 90);
     });
     const after = updated.filter((el) => selectedElementIds.includes(el.id));
     pushUndoAction({ type: 'modify', before, after });
@@ -2796,6 +3004,52 @@ export const App: React.FC = () => {
     for (const el of after) {
       networkManagerRef.current?.broadcast({ type: 'element_update', element: el });
     }
+  };
+
+  const handleGroupSelected = () => {
+    if (selectedElementIds.length < 2) return;
+    const liveElements = elementsRef.current;
+    const selected = liveElements.filter((el) => selectedElementIds.includes(el.id));
+    if (selected.length < 2) return;
+
+    const newGroupId = 'grp_' + Math.random().toString(36).substring(2, 9);
+    const before = selected.map((el) => JSON.parse(JSON.stringify(el)));
+    const updated = liveElements.map((el) =>
+      selectedElementIds.includes(el.id) ? { ...el, groupId: newGroupId } : el
+    );
+    const after = updated.filter((el) => selectedElementIds.includes(el.id));
+    pushUndoAction({ type: 'modify', before, after });
+    elementsRef.current = updated;
+    setElements(updated);
+    for (const el of after) {
+      networkManagerRef.current?.broadcast({ type: 'element_update', element: el });
+    }
+    showToastRef.current(`🔗 Zgrupowano ${after.length} obiektów w jeden`);
+  };
+
+  const handleUngroupSelected = () => {
+    if (selectedElementIds.length === 0) return;
+    const liveElements = elementsRef.current;
+    const selectedWithGroup = liveElements.filter(
+      (el) => selectedElementIds.includes(el.id) && !!el.groupId
+    );
+    if (selectedWithGroup.length === 0) return;
+
+    const before = selectedWithGroup.map((el) => JSON.parse(JSON.stringify(el)));
+    const updated = liveElements.map((el) => {
+      if (!selectedElementIds.includes(el.id) || !el.groupId) return el;
+      const { groupId: _removed, ...rest } = el;
+      return rest as CanvasElement;
+    });
+    const afterIds = new Set(selectedWithGroup.map((el) => el.id));
+    const after = updated.filter((el) => afterIds.has(el.id));
+    pushUndoAction({ type: 'modify', before, after });
+    elementsRef.current = updated;
+    setElements(updated);
+    for (const el of after) {
+      networkManagerRef.current?.broadcast({ type: 'element_update', element: el });
+    }
+    showToastRef.current('🔓 Rozgrupowano zaznaczone obiekty');
   };
 
   const handleDeleteSelected = () => {
@@ -3415,60 +3669,78 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <Toolbar
-        currentTool={currentTool}
-        currentShape={currentShape}
-        toolSettings={toolSettings}
-        autoShapeEnabled={autoShapeEnabled}
-        scale={transform.scale}
-        canUndo={undoRevision >= 0 && (undoStackRef.current.length > 0 || elements.length > 0)}
-        canRedo={undoRevision >= 0 && redoStackRef.current.length > 0}
-        boardSettings={boardSettings}
-        connectedCount={connectedCount}
-        selectedElementId={currentTool === 'select' && selectedElementIds.length > 0 ? selectedElementIds[0] : null}
-        selectedElement={currentTool === 'select' && selectedElementIds.length === 1 ? elements.find((e) => e.id === selectedElementIds[0]) || null : null}
-        selectedCount={currentTool === 'select' ? selectedElementIds.length : 0}
-        isTouchDevice={isTouchDevice}
-        onToolChange={(tool) => {
-          commitEditingText();
-          autoReturnToPenFromSelectRef.current = false;
-          if (snappedShape) finalizeCurrentSnappedShape();
-          if (tool !== 'select') {
-            setSelectedElementIds([]);
-            setActiveResizeHandle(null);
-          }
-          setCurrentTool(tool);
-        }}
-        onShapeChange={setCurrentShape}
-        onUpdateToolSetting={updateToolSetting}
-        onToggleAutoShape={() => setAutoShapeEnabled((prev) => !prev)}
-        onTogglePalmRejection={() =>
-          setBoardSettings((prev) => ({ ...prev, palmRejection: !prev.palmRejection }))
-        }
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onZoomIn={handleZoomIn}
-        onZoomOut={handleZoomOut}
-        onResetZoom={handleResetZoom}
-        onRecenterBoard={handleRecenterBoard}
-        isInLobby={isInLobby}
-        isHost={isInLobby && connectionStatus === 'host'}
-        onHostForceRefresh={handleHostForceRefresh}
-        onImageUpload={handleImageUpload}
-        onClearCanvas={handleClearCanvas}
-        onOpenShareModal={() => setIsShareModalOpen(true)}
-        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
-        onOpenAboutModal={() => setIsAboutModalOpen(true)}
-        onDuplicateSelected={handleDuplicateSelected}
-        onRotateSelected={handleRotateSelected}
-        onDeleteSelected={handleDeleteSelected}
-        onBringToFront={handleBringToFront}
-        onSendToBack={handleSendToBack}
-        onUpdateCircleRadius={handleSetCircleRadius}
-        onUpdateSelectedColor={handleUpdateSelectedColor}
-        isCalculatorOpen={isCalculatorOpen}
-        onToggleCalculator={() => setIsCalculatorOpen((p) => !p)}
-      />
+      {(() => {
+        const activeSelected =
+          currentTool === 'select' ? elements.filter((e) => selectedElementIds.includes(e.id)) : [];
+        const isGroupSelected =
+          activeSelected.length > 1 &&
+          !!activeSelected[0]?.groupId &&
+          activeSelected.every((e) => e.groupId === activeSelected[0].groupId);
+        const canGroup = activeSelected.length >= 2 && !isGroupSelected;
+        const canUngroup = activeSelected.some((e) => !!e.groupId);
+
+        return (
+          <Toolbar
+            currentTool={currentTool}
+            currentShape={currentShape}
+            toolSettings={toolSettings}
+            autoShapeEnabled={autoShapeEnabled}
+            scale={transform.scale}
+            canUndo={undoRevision >= 0 && (undoStackRef.current.length > 0 || elements.length > 0)}
+            canRedo={undoRevision >= 0 && redoStackRef.current.length > 0}
+            boardSettings={boardSettings}
+            connectedCount={connectedCount}
+            selectedElementId={currentTool === 'select' && selectedElementIds.length > 0 ? selectedElementIds[0] : null}
+            selectedElement={currentTool === 'select' && selectedElementIds.length === 1 ? elements.find((e) => e.id === selectedElementIds[0]) || null : null}
+            selectedCount={currentTool === 'select' ? selectedElementIds.length : 0}
+            isGroupSelected={isGroupSelected}
+            canGroup={canGroup}
+            canUngroup={canUngroup}
+            isTouchDevice={isTouchDevice}
+            onToolChange={(tool) => {
+              commitEditingText();
+              autoReturnToPenFromSelectRef.current = false;
+              if (snappedShape) finalizeCurrentSnappedShape();
+              if (tool !== 'select') {
+                setSelectedElementIds([]);
+                setActiveResizeHandle(null);
+              }
+              setCurrentTool(tool);
+            }}
+            onShapeChange={setCurrentShape}
+            onUpdateToolSetting={updateToolSetting}
+            onToggleAutoShape={() => setAutoShapeEnabled((prev) => !prev)}
+            onTogglePalmRejection={() =>
+              setBoardSettings((prev) => ({ ...prev, palmRejection: !prev.palmRejection }))
+            }
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onResetZoom={handleResetZoom}
+            onRecenterBoard={handleRecenterBoard}
+            isInLobby={isInLobby}
+            isHost={isInLobby && connectionStatus === 'host'}
+            onHostForceRefresh={handleHostForceRefresh}
+            onImageUpload={handleImageUpload}
+            onClearCanvas={handleClearCanvas}
+            onOpenShareModal={() => setIsShareModalOpen(true)}
+            onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+            onOpenAboutModal={() => setIsAboutModalOpen(true)}
+            onDuplicateSelected={handleDuplicateSelected}
+            onRotateSelected={handleRotateSelected}
+            onGroupSelected={handleGroupSelected}
+            onUngroupSelected={handleUngroupSelected}
+            onDeleteSelected={handleDeleteSelected}
+            onBringToFront={handleBringToFront}
+            onSendToBack={handleSendToBack}
+            onUpdateCircleRadius={handleSetCircleRadius}
+            onUpdateSelectedColor={handleUpdateSelectedColor}
+            isCalculatorOpen={isCalculatorOpen}
+            onToggleCalculator={() => setIsCalculatorOpen((p) => !p)}
+          />
+        );
+      })()}
 
       <CalculatorWindow
         isOpen={isCalculatorOpen}

@@ -334,7 +334,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
-            Wersja: v2.10.2
+            Wersja: v2.11.1
           </span>
           <span style={{ fontSize: 11, color: '#475569' }}>
             WhiteVoid
