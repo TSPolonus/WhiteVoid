@@ -12,6 +12,7 @@ import type {
   LaserPoint,
   RemoteCursor,
   ToolSettings,
+  BoardPlotPayload,
 } from './types';
 import {
   screenToWorld,
@@ -2638,16 +2639,9 @@ export const App: React.FC = () => {
     networkManagerRef.current?.connect(boardSettings.roomCode, password);
   };
 
-  const handlePlotFunctionOnBoard = (
-    samples: { x: number; y: number }[],
-    xMin: number,
-    xMax: number,
-    label: string
-  ) => {
-    if (samples.length < 2 || xMax <= xMin) return;
-    const validYs = samples.filter((s) => Number.isFinite(s.y) && Math.abs(s.y) < 1e4).map((s) => s.y);
-    if (validYs.length === 0) {
-      showToastRef.current('Brak poprawnych punktów do narysowania wykresu');
+  const handlePlotGraphOnBoard = (payload: BoardPlotPayload) => {
+    if (!payload.curves || payload.curves.length === 0) {
+      showToastRef.current('Brak widocznych wykresów do narysowania');
       return;
     }
 
@@ -2656,26 +2650,10 @@ export const App: React.FC = () => {
     const size = Math.round(360 / transform.scale);
     const x0 = cx - size / 2;
     const y0 = cy - size / 2;
-    const yLimit = Math.max(1, Math.min(50, Math.max(...validYs.map((v) => Math.abs(v))) * 1.15));
 
     const gridColor = boardSettings.backgroundColor === '#ffffff' || boardSettings.backgroundColor === '#f8fafc'
       ? '#475569'
       : '#cbd5e1';
-
-    // Znormalizowane współrzędne [0..1] wykresu w obrębie jednego obiektu z układem współrzędnych
-    const normSegments: Point[][] = [];
-    let currentSeg: Point[] = [];
-    for (const pt of samples) {
-      if (!Number.isFinite(pt.y) || Math.abs(pt.y) > yLimit * 1.35) {
-        if (currentSeg.length >= 2) normSegments.push(currentSeg);
-        currentSeg = [];
-        continue;
-      }
-      const nx = (pt.x - xMin) / (xMax - xMin);
-      const ny = 1 - (pt.y + yLimit) / (2 * yLimit);
-      currentSeg.push({ x: nx, y: ny });
-    }
-    if (currentSeg.length >= 2) normSegments.push(currentSeg);
 
     const graphShape: ShapeElement = {
       id: 'shape_' + Math.random().toString(36).substring(2, 9),
@@ -2687,9 +2665,7 @@ export const App: React.FC = () => {
       height: size,
       color: gridColor,
       strokeWidth: Math.max(1.5, 2 / transform.scale),
-      graphSegments: normSegments,
-      graphLabel: `f(x) = ${label}`,
-      graphCurveColor: '#2563eb',
+      graphCurves: payload.curves,
       timestamp: Date.now(),
       userId: networkManagerRef.current?.getUserId(),
     };
@@ -2707,7 +2683,7 @@ export const App: React.FC = () => {
     setCurrentTool('select');
     setActiveResizeHandle(null);
     setSelectedElementIds([graphShape.id]);
-    showToastRef.current(`📈 Wrysowano wykres f(x) = ${label}`);
+    showToastRef.current(`📈 Wrysowano: ${payload.toastLabel}`);
   };
 
   const updateToolSetting = <T extends keyof ToolSettings>(tool: T, settings: Partial<ToolSettings[T]>) => {
@@ -2886,7 +2862,7 @@ export const App: React.FC = () => {
       <CalculatorWindow
         isOpen={isCalculatorOpen}
         onClose={() => setIsCalculatorOpen(false)}
-        onPlotFunctionOnBoard={handlePlotFunctionOnBoard}
+        onPlotGraphOnBoard={handlePlotGraphOnBoard}
       />
 
       {isInLobby && (

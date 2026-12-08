@@ -351,12 +351,14 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
     }));
     const [isFocused, setIsFocused] = useState<boolean>(true);
     const containerRef = useRef<HTMLDivElement>(null);
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
 
     // Emit serialized change whenever nodes update
     useEffect(() => {
       const { text, hasEmptySlots } = serializeMathNodes(nodes);
-      onChange(text, hasEmptySlots);
-    }, [nodes, onChange]);
+      onChangeRef.current(text, hasEmptySlots);
+    }, [nodes]);
 
     const getCurSlot = (tree: MathNode[], cur: CursorPos): MathNode[] => {
       return getSlotNodes(tree, cur.slotId) || tree;

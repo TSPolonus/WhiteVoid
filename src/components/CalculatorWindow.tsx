@@ -15,6 +15,9 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
+  Circle as CircleIcon,
 } from 'lucide-react';
 import {
   evaluateExpression,
@@ -27,21 +30,91 @@ import {
   formatNumber,
   type AngleMode,
 } from '../utils/mathEngine';
+import type { BoardPlotPayload, GraphCurve, Point } from '../types';
 import { MathFormulaEditor, type MathFormulaEditorHandle } from './MathFormulaEditor';
 
 interface CalculatorWindowProps {
   isOpen: boolean;
   onClose: () => void;
-  onPlotFunctionOnBoard?: (
-    samples: { x: number; y: number }[],
-    xMin: number,
-    xMax: number,
-    label: string
-  ) => void;
+  onPlotGraphOnBoard?: (payload: BoardPlotPayload) => void;
 }
 
 type CalcMode = 'basic' | 'scientific';
-type SciTab = 'calc' | 'equations' | 'function' | 'tools';
+type SciTab = 'calc' | 'equations' | 'function' | 'circles' | 'tools';
+
+interface FuncPlotItem {
+  id: string;
+  name: string;
+  expr: string;
+  hasEmpty: boolean;
+  color: string;
+  visible: boolean;
+}
+
+interface CirclePlotItem {
+  id: string;
+  name: string;
+  color: string;
+  visible: boolean;
+  a: string;
+  b: string;
+  r: string;
+  d: string;
+  e: string;
+  f: string;
+}
+
+const CURVE_PALETTE = ['#38bdf8', '#f43f5e', '#22c55e', '#f59e0b', '#c084fc'];
+const FUNC_NAMES = ['f', 'g', 'h', 'k', 'm'];
+
+function computeCircleIntersection(
+  c1: { a: number; b: number; r: number },
+  c2: { a: number; b: number; r: number }
+): { relation: string; points: Point[]; dist: number } {
+  const dx = c2.a - c1.a;
+  const dy = c2.b - c1.b;
+  const d = Math.hypot(dx, dy);
+  const eps = 1e-6;
+
+  if (d < eps) {
+    if (Math.abs(c1.r - c2.r) < eps) {
+      return { relation: 'Okręgi pokrywają się (nieskończenie wiele punktów wspólnych)', points: [], dist: 0 };
+    }
+    return { relation: 'Okręgi współśrodkowe (brak punktów wspólnych)', points: [], dist: 0 };
+  }
+  if (d > c1.r + c2.r + eps) {
+    return { relation: 'Okręgi rozłączne zewnętrznie (0 punktów wspólnych)', points: [], dist: d };
+  }
+  if (d < Math.abs(c1.r - c2.r) - eps) {
+    return { relation: 'Okręgi rozłączne wewnętrznie (0 punktów wspólnych)', points: [], dist: d };
+  }
+
+  const aDist = (c1.r * c1.r - c2.r * c2.r + d * d) / (2 * d);
+  const hSq = c1.r * c1.r - aDist * aDist;
+  const h = hSq > 1e-9 ? Math.sqrt(hSq) : 0;
+  const px = c1.a + (aDist * dx) / d;
+  const py = c1.b + (aDist * dy) / d;
+
+  if (h < 1e-5) {
+    const isExt = Math.abs(d - (c1.r + c2.r)) < 1e-3;
+    return {
+      relation: isExt ? 'Okręgi styczne zewnętrznie (1 punkt)' : 'Okręgi styczne wewnętrznie (1 punkt)',
+      points: [{ x: px, y: py }],
+      dist: d,
+    };
+  }
+
+  const rx = (-dy * h) / d;
+  const ry = (dx * h) / d;
+  return {
+    relation: 'Okręgi przecinają się (2 punkty wspólne)',
+    points: [
+      { x: px + rx, y: py + ry },
+      { x: px - rx, y: py - ry },
+    ],
+    dist: d,
+  };
+}
 
 interface HistoryEntry {
   expr: string;
@@ -52,7 +125,7 @@ interface HistoryEntry {
 export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
   isOpen,
   onClose,
-  onPlotFunctionOnBoard,
+  onPlotGraphOnBoard,
 }) => {
   const [mode, setMode] = useState<CalcMode>('basic');
   const [sciTab, setSciTab] = useState<SciTab>('calc');
@@ -407,43 +480,191 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     });
   };
 
-  // ==================== STAN ZAKŁADKI FUNKCJE f(x) ====================
-  const [funcExpr, setFuncExpr] = useState<string>('x^2 - 4');
-  const [funcHasEmpty, setFuncHasEmpty] = useState<boolean>(false);
+  // ==================== STAN ZAKŁADKI FUNKCJE f(x) (WIELE FUNKCJI + OKO) ====================
+  const [funcItems, setFuncItems] = useState<FuncPlotItem[]>([
+    { id: 'fn_1', name: 'f', expr: 'x^2 - 4', hasEmpty: false, color: CURVE_PALETTE[0], visible: true },
+  ]);
+  const [activeFuncId, setActiveFuncId] = useState<string>('fn_1');
   const [funcX0, setFuncX0] = useState<string>('2');
   const [funcMin, setFuncMin] = useState<string>('-5');
   const [funcMax, setFuncMax] = useState<string>('5');
-  const funcEditorRef = useRef<MathFormulaEditorHandle>(null);
+  const funcEditorRefs = useRef<Record<string, MathFormulaEditorHandle | null>>({});
 
-  const handleFuncEditorChange = useCallback((serialized: string, hasEmpty: boolean) => {
-    setFuncExpr(serialized);
-    setFuncHasEmpty(hasEmpty);
-  }, []);
+  const activeFuncItem = useMemo(
+    () => funcItems.find((f) => f.id === activeFuncId) || funcItems[0],
+    [funcItems, activeFuncId]
+  );
 
-  const funcAnalysis = useMemo(() => {
+  const funcAnalysesMap = useMemo(() => {
     const x0 = Number(funcX0) || 0;
     const xMin = Number(funcMin);
     const xMax = Number(funcMax);
-    if (funcHasEmpty) {
-      return {
-        samples: [],
-        yAtX0: null,
-        derivativeAtX0: null,
-        integral: null,
-        roots: [],
-        minPoint: null,
-        maxPoint: null,
-        error: 'Uzupełnij puste pola □ we wzorze funkcji',
-      };
+    const lo = Number.isFinite(xMin) ? xMin : -5;
+    const hi = Number.isFinite(xMax) ? xMax : 5;
+    const map: Record<string, ReturnType<typeof analyzeFunction>> = {};
+
+    for (const item of funcItems) {
+      if (item.hasEmpty) {
+        map[item.id] = {
+          samples: [],
+          yAtX0: null,
+          derivativeAtX0: null,
+          integral: null,
+          roots: [],
+          minPoint: null,
+          maxPoint: null,
+          error: 'Uzupełnij puste pola □ we wzorze funkcji',
+        };
+      } else {
+        map[item.id] = analyzeFunction(item.expr, x0, lo, hi, angleMode);
+      }
     }
-    return analyzeFunction(
-      funcExpr,
-      x0,
-      Number.isFinite(xMin) ? xMin : -5,
-      Number.isFinite(xMax) ? xMax : 5,
-      angleMode
+    return map;
+  }, [funcItems, funcX0, funcMin, funcMax, angleMode]);
+
+  const funcAnalysis = funcAnalysesMap[activeFuncItem.id];
+
+  // ==================== STAN ZAKŁADKI OKRĘGI ====================
+  const [circleForm, setCircleForm] = useState<'canonical' | 'general'>('canonical');
+  const [circleItems, setCircleItems] = useState<CirclePlotItem[]>([
+    { id: 'c_1', name: 'O₁', color: CURVE_PALETTE[0], visible: true, a: '0', b: '0', r: '4', d: '0', e: '0', f: '-16' },
+  ]);
+  const [activeCircleId, setActiveCircleId] = useState<string>('c_1');
+
+  const computedCircles = useMemo(() => {
+    return circleItems.map((c) => {
+      if (circleForm === 'canonical') {
+        const a = Number(c.a);
+        const b = Number(c.b);
+        const r = Number(c.r);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(r) || r <= 0) {
+          return { ...c, numA: 0, numB: 0, numR: 0, valid: false, error: 'Promień r musi być dodatni (r > 0)', canonicalEq: '', generalEq: '' };
+        }
+        const D = -2 * a;
+        const E = -2 * b;
+        const F = a * a + b * b - r * r;
+        const fmtPart = (v: number, sym: string) =>
+          Math.abs(v) < 1e-10 ? sym : v > 0 ? `(${sym} − ${formatNumber(v)})` : `(${sym} + ${formatNumber(-v)})`;
+        const fmtLinear = (coef: number, sym: string) =>
+          Math.abs(coef) < 1e-10 ? '' : coef > 0 ? ` + ${formatNumber(coef)}${sym}` : ` − ${formatNumber(-coef)}${sym}`;
+        const fmtConst = (val: number) =>
+          Math.abs(val) < 1e-10 ? '' : val > 0 ? ` + ${formatNumber(val)}` : ` − ${formatNumber(-val)}`;
+        return {
+          ...c,
+          numA: a,
+          numB: b,
+          numR: r,
+          valid: true,
+          error: undefined,
+          canonicalEq: `${fmtPart(a, 'x')}² + ${fmtPart(b, 'y')}² = ${formatNumber(r * r)}`,
+          generalEq: `x² + y²${fmtLinear(D, 'x')}${fmtLinear(E, 'y')}${fmtConst(F)} = 0`,
+        };
+      } else {
+        const D = Number(c.d);
+        const E = Number(c.e);
+        const F = Number(c.f);
+        if (!Number.isFinite(D) || !Number.isFinite(E) || !Number.isFinite(F)) {
+          return { ...c, numA: 0, numB: 0, numR: 0, valid: false, error: 'Podaj poprawne współczynniki D, E, F', canonicalEq: '', generalEq: '' };
+        }
+        const a = -D / 2;
+        const b = -E / 2;
+        const rSq = a * a + b * b - F;
+        if (rSq <= 0) {
+          return { ...c, numA: a, numB: b, numR: 0, valid: false, error: `Brak okręgu (r² = ${formatNumber(rSq)} ≤ 0)`, canonicalEq: '', generalEq: '' };
+        }
+        const r = Math.sqrt(rSq);
+        const fmtPart = (v: number, sym: string) =>
+          Math.abs(v) < 1e-10 ? sym : v > 0 ? `(${sym} − ${formatNumber(v)})` : `(${sym} + ${formatNumber(-v)})`;
+        const fmtLinear = (coef: number, sym: string) =>
+          Math.abs(coef) < 1e-10 ? '' : coef > 0 ? ` + ${formatNumber(coef)}${sym}` : ` − ${formatNumber(-coef)}${sym}`;
+        const fmtConst = (val: number) =>
+          Math.abs(val) < 1e-10 ? '' : val > 0 ? ` + ${formatNumber(val)}` : ` − ${formatNumber(-val)}`;
+        return {
+          ...c,
+          numA: a,
+          numB: b,
+          numR: r,
+          valid: true,
+          error: undefined,
+          canonicalEq: `${fmtPart(a, 'x')}² + ${fmtPart(b, 'y')}² = ${formatNumber(rSq)}`,
+          generalEq: `x² + y²${fmtLinear(D, 'x')}${fmtLinear(E, 'y')}${fmtConst(F)} = 0`,
+        };
+      }
+    });
+  }, [circleItems, circleForm]);
+
+  const activeCircle = useMemo(
+    () => computedCircles.find((c) => c.id === activeCircleId) || computedCircles[0],
+    [computedCircles, activeCircleId]
+  );
+
+  const visibleValidCircles = useMemo(
+    () => computedCircles.filter((c) => c.visible && c.valid),
+    [computedCircles]
+  );
+
+  const circleRangeM = useMemo(() => {
+    if (visibleValidCircles.length === 0) return 6;
+    let maxExt = 4;
+    for (const c of visibleValidCircles) {
+      maxExt = Math.max(maxExt, Math.abs(c.numA) + c.numR, Math.abs(c.numB) + c.numR);
+    }
+    return Math.max(5, Math.ceil(maxExt * 1.2));
+  }, [visibleValidCircles]);
+
+  const circlePairAnalysis = useMemo(() => {
+    if (visibleValidCircles.length < 2) return null;
+    const c1 = visibleValidCircles.find((c) => c.id === activeCircle.id) || visibleValidCircles[0];
+    const c2 = visibleValidCircles.find((c) => c.id !== c1.id);
+    if (!c2) return null;
+    return {
+      c1Name: c1.name,
+      c2Name: c2.name,
+      ...computeCircleIntersection(
+        { a: c1.numA, b: c1.numB, r: c1.numR },
+        { a: c2.numA, b: c2.numB, r: c2.numR }
+      ),
+    };
+  }, [visibleValidCircles, activeCircle]);
+
+  const updateCircleCanonicalField = (id: string, field: 'a' | 'b' | 'r', val: string) => {
+    setCircleItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, [field]: val };
+        const na = Number(next.a);
+        const nb = Number(next.b);
+        const nr = Number(next.r);
+        if (Number.isFinite(na) && Number.isFinite(nb) && Number.isFinite(nr)) {
+          next.d = formatNumber(-2 * na);
+          next.e = formatNumber(-2 * nb);
+          next.f = formatNumber(na * na + nb * nb - nr * nr);
+        }
+        return next;
+      })
     );
-  }, [funcExpr, funcHasEmpty, funcX0, funcMin, funcMax, angleMode]);
+  };
+
+  const updateCircleGeneralField = (id: string, field: 'd' | 'e' | 'f', val: string) => {
+    setCircleItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, [field]: val };
+        const nd = Number(next.d);
+        const ne = Number(next.e);
+        const nf = Number(next.f);
+        if (Number.isFinite(nd) && Number.isFinite(ne) && Number.isFinite(nf)) {
+          const na = -nd / 2;
+          const nb = -ne / 2;
+          const rSq = na * na + nb * nb - nf;
+          next.a = formatNumber(na);
+          next.b = formatNumber(nb);
+          next.r = rSq > 0 ? formatNumber(Math.sqrt(rSq)) : '0';
+        }
+        return next;
+      })
+    );
+  };
 
   // ==================== STAN ZAKŁADKI NARZĘDZIA ====================
   const [factorInput, setFactorInput] = useState<string>('360');
@@ -482,22 +703,32 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
 
   if (!isOpen) return null;
 
-  // Pomocniczy render wykresu SVG w zakładce Funkcje
+  // Pomocniczy render wspólnego wykresu SVG dla wielu funkcji f(x), g(x), h(x)...
   const renderFunctionSvg = () => {
-    const samples = funcAnalysis.samples.filter((s) => Number.isFinite(s.y) && Math.abs(s.y) < 1e5);
     const xMin = Number(funcMin);
     const xMax = Number(funcMax);
-    if (samples.length < 2 || !Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) {
+    if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMax <= xMin) {
       return (
-        <div style={{ height: 135, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12 }}>
-          Brak poprawnych punktów do narysowania wykresu
+        <div style={{ height: 145, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12 }}>
+          Podaj poprawny przedział [a, b]
         </div>
       );
     }
 
-    const ys = samples.map((s) => s.y);
-    let yMin = Math.min(...ys, -1);
-    let yMax = Math.max(...ys, 1);
+    const visibleItems = funcItems.filter((item) => item.visible && !item.hasEmpty);
+    const allYs: number[] = [];
+    for (const item of visibleItems) {
+      const an = funcAnalysesMap[item.id];
+      if (!an || an.error) continue;
+      for (const s of an.samples) {
+        if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) {
+          allYs.push(s.y);
+        }
+      }
+    }
+
+    let yMin = allYs.length > 0 ? Math.min(...allYs, -1) : -5;
+    let yMax = allYs.length > 0 ? Math.max(...allYs, 1) : 5;
     if (Math.abs(yMax - yMin) < 1e-6) {
       yMin -= 2;
       yMax += 2;
@@ -507,39 +738,19 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     yMax += yPad;
 
     const W = 380;
-    const H = 145;
+    const H = 150;
     const mapX = (x: number) => ((x - xMin) / (xMax - xMin)) * W;
     const mapY = (y: number) => H - ((y - yMin) / (yMax - yMin)) * H;
 
     const axisX0 = mapX(0);
     const axisY0 = mapY(0);
 
-    // Dziel ścieżkę przy dużych skokach (np. asymptoty tan(x))
-    const pathParts: string[] = [];
-    let drawing = false;
-    let prevMapY = 0;
-    for (const pt of funcAnalysis.samples) {
-      if (!Number.isFinite(pt.y) || Math.abs(pt.y) > 1e4) {
-        drawing = false;
-        continue;
-      }
-      const px = mapX(pt.x);
-      const py = mapY(pt.y);
-      if (!drawing || Math.abs(py - prevMapY) > H * 0.85) {
-        pathParts.push(`M ${px.toFixed(1)} ${py.toFixed(1)}`);
-        drawing = true;
-      } else {
-        pathParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
-      }
-      prevMapY = py;
-    }
-
     return (
       <svg
         viewBox={`0 0 ${W} ${H}`}
         style={{
           width: '100%',
-          height: 145,
+          height: 150,
           background: 'rgba(2, 6, 23, 0.72)',
           borderRadius: 10,
           border: '1px solid rgba(255,255,255,0.1)',
@@ -562,25 +773,233 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
           <line x1={axisX0} y1={0} x2={axisX0} y2={H} stroke="rgba(148, 163, 184, 0.55)" strokeWidth="1.2" />
         )}
 
-        {/* Krzywa funkcji */}
-        <path d={pathParts.join(' ')} fill="none" stroke="#38bdf8" strokeWidth="2.3" strokeLinecap="round" />
+        {/* Krzywe wszystkich widocznych funkcji */}
+        {visibleItems.map((item) => {
+          const an = funcAnalysesMap[item.id];
+          if (!an || an.error || an.samples.length < 2) return null;
+          const pathParts: string[] = [];
+          let drawing = false;
+          let prevMapY = 0;
+          for (const pt of an.samples) {
+            if (!Number.isFinite(pt.y) || Math.abs(pt.y) > 1e4) {
+              drawing = false;
+              continue;
+            }
+            const px = mapX(pt.x);
+            const py = mapY(pt.y);
+            if (!drawing || Math.abs(py - prevMapY) > H * 0.85) {
+              pathParts.push(`M ${px.toFixed(1)} ${py.toFixed(1)}`);
+              drawing = true;
+            } else {
+              pathParts.push(`L ${px.toFixed(1)} ${py.toFixed(1)}`);
+            }
+            prevMapY = py;
+          }
+          return (
+            <React.Fragment key={item.id}>
+              <path
+                d={pathParts.join(' ')}
+                fill="none"
+                stroke={item.color}
+                strokeWidth={item.id === activeFuncItem.id ? 2.5 : 1.9}
+                strokeLinecap="round"
+              />
+              {axisY0 >= 0 &&
+                axisY0 <= H &&
+                an.roots.slice(0, 6).map((r, rIdx) => (
+                  <circle
+                    key={`${item.id}_r_${rIdx}`}
+                    cx={mapX(r)}
+                    cy={axisY0}
+                    r={3.5}
+                    fill={item.color}
+                    stroke="#ffffff"
+                    strokeWidth="1.1"
+                  />
+                ))}
+            </React.Fragment>
+          );
+        })}
 
-        {/* Miejsca zerowe */}
-        {axisY0 >= 0 &&
-          axisY0 <= H &&
-          funcAnalysis.roots.slice(0, 8).map((r, i) => (
+        {visibleItems.length === 0 && (
+          <text x={W / 2} y={H / 2} textAnchor="middle" fill="#64748b" fontSize="12">
+            Wszystkie funkcje są ukryte (kliknij ikonę oka)
+          </text>
+        )}
+      </svg>
+    );
+  };
+
+  const handlePlotAllVisibleFunctions = () => {
+    if (!onPlotGraphOnBoard) return;
+    const xMin = Number(funcMin);
+    const xMax = Number(funcMax);
+    const lo = Number.isFinite(xMin) ? xMin : -5;
+    const hi = Number.isFinite(xMax) ? xMax : 5;
+    if (hi <= lo) return;
+
+    const visibleItems = funcItems.filter((item) => item.visible && !item.hasEmpty);
+    const validYs: number[] = [];
+    for (const item of visibleItems) {
+      const an = funcAnalysesMap[item.id];
+      if (!an || an.error) continue;
+      for (const s of an.samples) {
+        if (Number.isFinite(s.y) && Math.abs(s.y) < 1e4) validYs.push(s.y);
+      }
+    }
+    if (validYs.length === 0) return;
+
+    const yLimit = Math.max(1, Math.min(50, Math.max(...validYs.map((v) => Math.abs(v))) * 1.15));
+    const curves: GraphCurve[] = [];
+
+    for (const item of visibleItems) {
+      const an = funcAnalysesMap[item.id];
+      if (!an || an.error || an.samples.length < 2) continue;
+      const normSegments: Point[][] = [];
+      let curSeg: Point[] = [];
+      for (const pt of an.samples) {
+        if (!Number.isFinite(pt.y) || Math.abs(pt.y) > yLimit * 1.35) {
+          if (curSeg.length >= 2) normSegments.push(curSeg);
+          curSeg = [];
+          continue;
+        }
+        curSeg.push({
+          x: (pt.x - lo) / (hi - lo),
+          y: 1 - (pt.y + yLimit) / (2 * yLimit),
+        });
+      }
+      if (curSeg.length >= 2) normSegments.push(curSeg);
+      if (normSegments.length > 0) {
+        const cleanExpr = item.expr
+          .replace(/\(\(([^()]+)\)\^\(([^()]+)\)\)/g, '$1^$2')
+          .replace(/\s+/g, ' ')
+          .trim();
+        curves.push({
+          segments: normSegments,
+          color: item.color,
+          label: `${item.name}(x) = ${cleanExpr}`,
+        });
+      }
+    }
+
+    if (curves.length === 0) return;
+    onPlotGraphOnBoard({
+      curves,
+      toastLabel: curves.map((c) => c.label).join(', '),
+    });
+  };
+
+  // Pomocniczy render kwadratowego wykresu 1:1 dla okręgów
+  const renderCirclesSvg = () => {
+    const M = circleRangeM;
+    const S = 200;
+    const mapX = (x: number) => ((x + M) / (2 * M)) * S;
+    const mapY = (y: number) => S - ((y + M) / (2 * M)) * S;
+    const mapR = (r: number) => (r / (2 * M)) * S;
+    const center = mapX(0);
+
+    return (
+      <svg
+        viewBox={`0 0 ${S} ${S}`}
+        style={{
+          width: 196,
+          height: 196,
+          margin: '0 auto',
+          background: 'rgba(2, 6, 23, 0.72)',
+          borderRadius: 12,
+          border: '1px solid rgba(255,255,255,0.1)',
+          display: 'block',
+          flexShrink: 0,
+        }}
+      >
+        {/* Siatka pomocnicza */}
+        {[0.25, 0.5, 0.75].map((frac) => (
+          <React.Fragment key={frac}>
+            <line x1={0} y1={S * frac} x2={S} y2={S * frac} stroke="rgba(255,255,255,0.06)" />
+            <line x1={S * frac} y1={0} x2={S * frac} y2={S} stroke="rgba(255,255,255,0.06)" />
+          </React.Fragment>
+        ))}
+
+        {/* Osie X i Y */}
+        <line x1={0} y1={center} x2={S} y2={center} stroke="rgba(148,163,184,0.6)" strokeWidth="1.2" />
+        <line x1={center} y1={0} x2={center} y2={S} stroke="rgba(148,163,184,0.6)" strokeWidth="1.2" />
+        <text x={S - 11} y={center + 11} fill="#94a3b8" fontSize="9" fontStyle="italic">x</text>
+        <text x={center + 5} y={10} fill="#94a3b8" fontSize="9" fontStyle="italic">y</text>
+        <text x={center - 8} y={center + 10} fill="#64748b" fontSize="8">{M}</text>
+
+        {/* Widoczne okręgi 1:1 */}
+        {visibleValidCircles.map((c) => {
+          const cx = mapX(c.numA);
+          const cy = mapY(c.numB);
+          const rad = mapR(c.numR);
+          const isAct = c.id === activeCircle.id;
+          return (
+            <React.Fragment key={c.id}>
+              <circle
+                cx={cx}
+                cy={cy}
+                r={rad}
+                fill={`${c.color}14`}
+                stroke={c.color}
+                strokeWidth={isAct ? 2.4 : 1.7}
+              />
+              <circle cx={cx} cy={cy} r={2.8} fill={c.color} />
+              <text x={cx + 5} y={cy - 4} fill={c.color} fontSize="8.5" fontWeight="700">
+                {c.name}
+              </text>
+            </React.Fragment>
+          );
+        })}
+
+        {/* Punkty przecięcia pary okręgów */}
+        {circlePairAnalysis &&
+          circlePairAnalysis.points.map((pt, i) => (
             <circle
-              key={i}
-              cx={mapX(r)}
-              cy={axisY0}
-              r={4}
-              fill="#f43f5e"
-              stroke="#ffffff"
+              key={`cp_${i}`}
+              cx={mapX(pt.x)}
+              cy={mapY(pt.y)}
+              r={3.8}
+              fill="#fbbf24"
+              stroke="#0f172a"
               strokeWidth="1.2"
             />
           ))}
+
+        {visibleValidCircles.length === 0 && (
+          <text x={S / 2} y={S / 2} textAnchor="middle" fill="#64748b" fontSize="10">
+            Brak widocznych okręgów
+          </text>
+        )}
       </svg>
     );
+  };
+
+  const handlePlotAllVisibleCircles = () => {
+    if (!onPlotGraphOnBoard || visibleValidCircles.length === 0) return;
+    const M = circleRangeM;
+    const segsCount = 72;
+    const curves: GraphCurve[] = visibleValidCircles.map((c) => {
+      const ring: Point[] = [];
+      for (let i = 0; i <= segsCount; i++) {
+        const ang = (2 * Math.PI * i) / segsCount;
+        const wx = c.numA + c.numR * Math.cos(ang);
+        const wy = c.numB + c.numR * Math.sin(ang);
+        ring.push({
+          x: (wx + M) / (2 * M),
+          y: 1 - (wy + M) / (2 * M),
+        });
+      }
+      return {
+        segments: [ring],
+        color: c.color,
+        label: `${c.name}: ${c.canonicalEq}`,
+      };
+    });
+
+    onPlotGraphOnBoard({
+      curves,
+      toastLabel: curves.map((c) => c.label).join(' | '),
+    });
   };
 
   const basicKeyStyle = (variant: 'num' | 'op' | 'fn' | 'eq'): React.CSSProperties => ({
@@ -972,9 +1391,9 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(4, 1fr)',
+              gridTemplateColumns: 'repeat(5, 1fr)',
               gap: 4,
-              padding: '6px 10px',
+              padding: '6px 8px',
               background: 'rgba(255, 255, 255, 0.02)',
               borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
               flexShrink: 0,
@@ -983,7 +1402,8 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
             {[
               { id: 'calc' as SciTab, label: 'Obliczenia', icon: <Sparkles size={12} /> },
               { id: 'equations' as SciTab, label: 'Równania', icon: <Equal size={12} /> },
-              { id: 'function' as SciTab, label: 'Funkcje f(x)', icon: <TrendingUp size={12} /> },
+              { id: 'function' as SciTab, label: 'Funkcje', icon: <TrendingUp size={12} /> },
+              { id: 'circles' as SciTab, label: 'Okręgi', icon: <CircleIcon size={12} /> },
               { id: 'tools' as SciTab, label: 'Narzędzia', icon: <Wrench size={12} /> },
             ].map((tab) => (
               <button
@@ -1288,14 +1708,14 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     <Delete size={14} />
                   </button>
 
-                  {/* Wiersz wizualnych potęg, ułamków i pierwiastków */}
+                  {/* Wiersz wizualnych potęg, ułamków i pierwiastków (oznaczenia a, b, n na klawiszach) */}
                   <button
                     onMouseDown={(e) => e.preventDefault()}
                     style={sciKeyStyle('fn')}
                     onClick={() => sciEditorRef.current?.insertPower(secondFn ? '3' : '2')}
                     title={secondFn ? 'Sześcian (klikalny wykładnik 3)' : 'Kwadrat (klikalny wykładnik 2)'}
                   >
-                    <span>□<sup style={{ color: '#38bdf8' }}>{secondFn ? '3' : '2'}</sup></span>
+                    <span>a<sup style={{ color: '#38bdf8' }}>{secondFn ? '3' : '2'}</sup></span>
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
@@ -1303,7 +1723,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     onClick={() => sciEditorRef.current?.insertPower()}
                     title="Dowolna potęga z polem podstawy i wykładnika"
                   >
-                    <span>□<sup style={{ color: '#38bdf8' }}>□</sup></span>
+                    <span>a<sup style={{ color: '#38bdf8' }}>b</sup></span>
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
@@ -1311,19 +1731,19 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     onClick={() => sciEditorRef.current?.insertFrac()}
                     title="Ułamek zwykły a/b"
                   >
-                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 0.85, fontSize: 9.5 }}>
-                      <span>□</span>
+                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 0.9, fontSize: 10 }}>
+                      <span>a</span>
                       <span style={{ width: 12, height: 1, background: '#38bdf8', margin: '1px 0' }} />
-                      <span>□</span>
+                      <span style={{ color: '#7dd3fc' }}>b</span>
                     </span>
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
                     style={sciKeyStyle('fn')}
                     onClick={() => sciEditorRef.current?.insertRoot(secondFn ? '3' : undefined)}
-                    title={secondFn ? 'Pierwiastek 3. stopnia (kliknij 3, aby zmienić stopień)' : 'Pierwiastek kwadratowy √□'}
+                    title={secondFn ? 'Pierwiastek 3. stopnia (kliknij 3, aby zmienić stopień)' : 'Pierwiastek kwadratowy √a'}
                   >
-                    {secondFn ? <span><sup style={{ color: '#38bdf8' }}>3</sup>√□</span> : '√□'}
+                    {secondFn ? <span><sup style={{ color: '#38bdf8' }}>3</sup>√a</span> : '√a'}
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
@@ -1331,7 +1751,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     onClick={() => sciEditorRef.current?.insertRoot('')}
                     title="Pierwiastek n-tego stopnia (wpisz własne n i kliknij wnętrze)"
                   >
-                    <span><sup style={{ color: '#38bdf8' }}>n</sup>√□</span>
+                    <span><sup style={{ color: '#38bdf8' }}>n</sup>√a</span>
                   </button>
 
                   <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'asin()' : 'sin()', 1)}>
@@ -1347,7 +1767,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     {secondFn ? 'acot' : 'cot'}
                   </button>
                   <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => sciEditorRef.current?.insertAbs()} title="Wartość bezwzględna">
-                    |□|
+                    |a|
                   </button>
 
                   <button onMouseDown={(e) => e.preventDefault()} style={sciKeyStyle('fn')} onClick={() => insertSciText(secondFn ? 'exp()' : 'ln()', 1)}>
@@ -1361,7 +1781,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                       insertSciText('log()', 1);
                     }
                   }}>
-                    {secondFn ? '10□' : 'log'}
+                    {secondFn ? '10ˣ' : 'log'}
                   </button>
                   <button
                     onMouseDown={(e) => e.preventDefault()}
@@ -1457,9 +1877,9 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                       {[
                         { label: 'x', action: () => eqEditorRef.current?.insertText('x') },
                         { label: 'x²', action: () => eqEditorRef.current?.insertPower('2') },
-                        { label: '□ʸ', action: () => eqEditorRef.current?.insertPower() },
-                        { label: '√□', action: () => eqEditorRef.current?.insertRoot() },
-                        { label: 'ⁿ√□', action: () => eqEditorRef.current?.insertRoot('') },
+                        { label: 'aᵇ', action: () => eqEditorRef.current?.insertPower() },
+                        { label: '√a', action: () => eqEditorRef.current?.insertRoot() },
+                        { label: 'ⁿ√a', action: () => eqEditorRef.current?.insertRoot('') },
                         { label: 'a/b', action: () => eqEditorRef.current?.insertFrac() },
                         { label: '=', action: () => eqEditorRef.current?.insertText(' = ') },
                         { label: '◀', action: () => eqEditorRef.current?.moveCursor(-1) },
@@ -1742,50 +2162,182 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
               </>
             )}
 
-            {/* ---- ZAKŁADKA 3: ANALIZA FUNKCJI f(x) I WYKRES NA TABLICĘ ---- */}
+            {/* ---- ZAKŁADKA 3: WIELE FUNKCJI NA JEDNYM WYKRESIE + OKO ---- */}
             {sciTab === 'function' && (
               <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8', whiteSpace: 'nowrap' }}>f(x) =</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <MathFormulaEditor
-                      ref={funcEditorRef}
-                      initialExpression="x^2 - 4"
-                      placeholder="np. x² - 4"
-                      compact
-                      onChange={handleFuncEditorChange}
-                    />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {funcItems.map((fn) => {
+                    const isAct = fn.id === activeFuncItem.id;
+                    return (
+                      <div
+                        key={fn.id}
+                        onClick={() => setActiveFuncId(fn.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '4px 6px',
+                          borderRadius: 10,
+                          border: isAct ? `1px solid ${fn.color}88` : '1px solid rgba(255,255,255,0.08)',
+                          background: isAct ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.015)',
+                          opacity: fn.visible ? 1 : 0.55,
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: 700,
+                            color: fn.color,
+                            whiteSpace: 'nowrap',
+                            minWidth: 38,
+                          }}
+                        >
+                          {fn.name}(x)=
+                        </span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <MathFormulaEditor
+                            ref={(el) => {
+                              funcEditorRefs.current[fn.id] = el;
+                            }}
+                            initialExpression={fn.expr}
+                            placeholder={`Wzór ${fn.name}(x)...`}
+                            compact
+                            onChange={(serialized, hasEmpty) => {
+                              setFuncItems((prev) =>
+                                prev.map((item) =>
+                                  item.id === fn.id ? { ...item, expr: serialized, hasEmpty } : item
+                                )
+                              );
+                            }}
+                          />
+                        </div>
+                        {/* Ikona oka: ukryj / pokaż wykres tej funkcji */}
+                        <button
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFuncItems((prev) =>
+                              prev.map((item) =>
+                                item.id === fn.id ? { ...item, visible: !item.visible } : item
+                              )
+                            );
+                          }}
+                          title={fn.visible ? `Ukryj wykres ${fn.name}(x)` : `Pokaż wykres ${fn.name}(x)`}
+                          style={{
+                            width: 28,
+                            height: 28,
+                            borderRadius: 7,
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            background: fn.visible ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)',
+                            color: fn.visible ? fn.color : '#64748b',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {fn.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                        </button>
+                        {funcItems.length > 1 && (
+                          <button
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFuncItems((prev) => prev.filter((item) => item.id !== fn.id));
+                            }}
+                            title={`Usuń funkcję ${fn.name}(x)`}
+                            style={{
+                              width: 26,
+                              height: 28,
+                              borderRadius: 7,
+                              border: '1px solid rgba(248,113,113,0.22)',
+                              background: 'rgba(248,113,113,0.08)',
+                              color: '#fca5a5',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {funcItems.length < 5 && (
+                      <button
+                        onClick={() => {
+                          const idx = funcItems.length;
+                          const newId = `fn_${Date.now()}`;
+                          const presets = ['2x - 1', 'sin(x)', '-x^2 + 4', '0.5x + 2'];
+                          setFuncItems((prev) => [
+                            ...prev,
+                            {
+                              id: newId,
+                              name: FUNC_NAMES[idx] || `f${idx + 1}`,
+                              expr: presets[(idx - 1) % presets.length],
+                              hasEmpty: false,
+                              color: CURVE_PALETTE[idx % CURVE_PALETTE.length],
+                              visible: true,
+                            },
+                          ]);
+                          setActiveFuncId(newId);
+                        }}
+                        style={{
+                          flex: 1,
+                          border: '1px dashed rgba(56,189,248,0.4)',
+                          background: 'rgba(56,189,248,0.06)',
+                          color: '#7dd3fc',
+                          borderRadius: 8,
+                          padding: '5px 8px',
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 4,
+                        }}
+                      >
+                        <Plus size={13} /> Dodaj funkcję na wykres
+                      </button>
+                    )}
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(56,189,248,0.35)',
+                        background: 'rgba(56,189,248,0.14)',
+                        color: '#38bdf8',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {angleMode}
+                    </button>
                   </div>
-                  <button
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
-                    style={{
-                      padding: '6px 8px',
-                      borderRadius: 8,
-                      border: '1px solid rgba(56,189,248,0.35)',
-                      background: 'rgba(56,189,248,0.14)',
-                      color: '#38bdf8',
-                      fontSize: 11,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {angleMode}
-                  </button>
                 </div>
 
-                {/* Wizualne klawisze wstawiania do f(x) */}
+                {/* Wizualne klawisze wstawiania do aktywnej funkcji */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {[
-                    { label: 'x', action: () => funcEditorRef.current?.insertText('x') },
-                    { label: 'x²', action: () => funcEditorRef.current?.insertPower('2') },
-                    { label: '□ʸ', action: () => funcEditorRef.current?.insertPower() },
-                    { label: '√□', action: () => funcEditorRef.current?.insertRoot() },
-                    { label: 'ⁿ√□', action: () => funcEditorRef.current?.insertRoot('') },
-                    { label: 'a/b', action: () => funcEditorRef.current?.insertFrac() },
-                    { label: '◀', action: () => funcEditorRef.current?.moveCursor(-1) },
-                    { label: '▶', action: () => funcEditorRef.current?.moveCursor(1) },
-                    { label: '⌫', action: () => funcEditorRef.current?.backspace() },
+                    { label: 'x', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertText('x') },
+                    { label: 'x²', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertPower('2') },
+                    { label: 'aᵇ', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertPower() },
+                    { label: '√a', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertRoot() },
+                    { label: 'ⁿ√a', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertRoot('') },
+                    { label: 'a/b', action: () => funcEditorRefs.current[activeFuncItem.id]?.insertFrac() },
+                    { label: '◀', action: () => funcEditorRefs.current[activeFuncItem.id]?.moveCursor(-1) },
+                    { label: '▶', action: () => funcEditorRefs.current[activeFuncItem.id]?.moveCursor(1) },
+                    { label: '⌫', action: () => funcEditorRefs.current[activeFuncItem.id]?.backspace() },
                   ].map((btn) => (
                     <button
                       key={btn.label}
@@ -1812,7 +2364,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     <button
                       key={ex}
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => funcEditorRef.current?.setFromPlain(ex)}
+                      onClick={() => funcEditorRefs.current[activeFuncItem.id]?.setFromPlain(ex)}
                       style={{
                         padding: '3px 8px',
                         borderRadius: 6,
@@ -1845,45 +2397,41 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
 
                 {renderFunctionSvg()}
 
+                <div style={{ fontSize: 11, color: activeFuncItem.color, fontWeight: 700 }}>
+                  Analiza aktywnej funkcji {activeFuncItem.name}(x):
+                </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5 }}>
-                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Wartość f({funcX0 || '0'})</div>
+                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Wartość {activeFuncItem.name}({funcX0 || '0'})</div>
                     <div style={{ fontWeight: 700, color: '#38bdf8' }}>
-                      {funcAnalysis.yAtX0 !== null ? formatNumber(funcAnalysis.yAtX0) : 'Błąd'}
+                      {funcAnalysis?.yAtX0 !== null && funcAnalysis?.yAtX0 !== undefined ? formatNumber(funcAnalysis.yAtX0) : 'Błąd'}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5 }}>
-                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Pochodna f&apos;({funcX0 || '0'})</div>
+                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Pochodna {activeFuncItem.name}&apos;({funcX0 || '0'})</div>
                     <div style={{ fontWeight: 700, color: '#38bdf8' }}>
-                      {funcAnalysis.derivativeAtX0 !== null ? formatNumber(funcAnalysis.derivativeAtX0) : '—'}
+                      {funcAnalysis?.derivativeAtX0 !== null && funcAnalysis?.derivativeAtX0 !== undefined ? formatNumber(funcAnalysis.derivativeAtX0) : '—'}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5 }}>
-                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Całka ∫ f(x)dx na [{funcMin}, {funcMax}]</div>
+                    <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Całka ∫ {activeFuncItem.name}(x)dx na [{funcMin}, {funcMax}]</div>
                     <div style={{ fontWeight: 700, color: '#4ade80' }}>
-                      {funcAnalysis.integral !== null ? formatNumber(funcAnalysis.integral) : '—'}
+                      {funcAnalysis?.integral !== null && funcAnalysis?.integral !== undefined ? formatNumber(funcAnalysis.integral) : '—'}
                     </div>
                   </div>
                   <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 8, padding: '6px 9px', fontSize: 11.5 }}>
                     <div style={{ color: '#94a3b8', fontSize: 10.5 }}>Miejsca zerowe</div>
                     <div style={{ fontWeight: 700, color: '#fda4af', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {funcAnalysis.roots.length > 0
+                      {funcAnalysis && funcAnalysis.roots.length > 0
                         ? funcAnalysis.roots.slice(0, 4).map((r) => formatNumber(r)).join(', ')
                         : 'Brak na przedziale'}
                     </div>
                   </div>
                 </div>
 
-                {onPlotFunctionOnBoard && !funcAnalysis.error && funcAnalysis.samples.length > 1 && (
+                {onPlotGraphOnBoard && funcItems.some((f) => f.visible && !f.hasEmpty && !funcAnalysesMap[f.id]?.error) && (
                   <button
-                    onClick={() =>
-                      onPlotFunctionOnBoard(
-                        funcAnalysis.samples,
-                        Number(funcMin) || -5,
-                        Number(funcMax) || 5,
-                        funcExpr
-                      )
-                    }
+                    onClick={handlePlotAllVisibleFunctions}
                     style={{
                       border: '1px solid rgba(56, 189, 248, 0.45)',
                       background: 'linear-gradient(135deg, rgba(2,132,199,0.9), rgba(37,99,235,0.9))',
@@ -1896,6 +2444,271 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     }}
                   >
                     Wrysuj wykres na tablicy (jako jeden obiekt)
+                  </button>
+                )}
+              </>
+            )}
+
+            {/* ---- ZAKŁADKA 4: WYKRESY OKRĘGÓW ---- */}
+            {sciTab === 'circles' && (
+              <>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    onClick={() => setCircleForm('canonical')}
+                    style={{
+                      flex: 1,
+                      padding: '5px 8px',
+                      borderRadius: 8,
+                      border: circleForm === 'canonical' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
+                      background: circleForm === 'canonical' ? 'rgba(56,189,248,0.16)' : 'rgba(255,255,255,0.04)',
+                      color: circleForm === 'canonical' ? '#38bdf8' : '#cbd5e1',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    (x − a)² + (y − b)² = r²
+                  </button>
+                  <button
+                    onClick={() => setCircleForm('general')}
+                    style={{
+                      flex: 1,
+                      padding: '5px 8px',
+                      borderRadius: 8,
+                      border: circleForm === 'general' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
+                      background: circleForm === 'general' ? 'rgba(56,189,248,0.16)' : 'rgba(255,255,255,0.04)',
+                      color: circleForm === 'general' ? '#38bdf8' : '#cbd5e1',
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    x² + y² + Dx + Ey + F = 0
+                  </button>
+                </div>
+
+                {/* Lista okręgów z przełącznikiem oka */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {circleItems.map((c) => {
+                    const isAct = c.id === activeCircle.id;
+                    return (
+                      <div
+                        key={c.id}
+                        onClick={() => setActiveCircleId(c.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '6px 8px',
+                          borderRadius: 10,
+                          border: isAct ? `1px solid ${c.color}88` : '1px solid rgba(255,255,255,0.08)',
+                          background: isAct ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.015)',
+                          opacity: c.visible ? 1 : 0.55,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span style={{ fontSize: 12, fontWeight: 700, color: c.color, minWidth: 24 }}>{c.name}:</span>
+                        {circleForm === 'canonical' ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, fontSize: 12 }}>
+                            <span style={{ color: '#94a3b8' }}>a=</span>
+                            <input
+                              value={c.a}
+                              onChange={(e) => updateCircleCanonicalField(c.id, 'a', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                            <span style={{ color: '#94a3b8' }}>b=</span>
+                            <input
+                              value={c.b}
+                              onChange={(e) => updateCircleCanonicalField(c.id, 'b', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                            <span style={{ color: '#94a3b8' }}>r=</span>
+                            <input
+                              value={c.r}
+                              onChange={(e) => updateCircleCanonicalField(c.id, 'r', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, fontSize: 12 }}>
+                            <span style={{ color: '#94a3b8' }}>D=</span>
+                            <input
+                              value={c.d}
+                              onChange={(e) => updateCircleGeneralField(c.id, 'd', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                            <span style={{ color: '#94a3b8' }}>E=</span>
+                            <input
+                              value={c.e}
+                              onChange={(e) => updateCircleGeneralField(c.id, 'e', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                            <span style={{ color: '#94a3b8' }}>F=</span>
+                            <input
+                              value={c.f}
+                              onChange={(e) => updateCircleGeneralField(c.id, 'f', e.target.value)}
+                              style={{ ...inputStyle, width: 46, padding: '3px 5px', textAlign: 'center', fontSize: 12 }}
+                            />
+                          </div>
+                        )}
+
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCircleItems((prev) =>
+                              prev.map((item) => (item.id === c.id ? { ...item, visible: !item.visible } : item))
+                            );
+                          }}
+                          title={c.visible ? 'Ukryj okrąg' : 'Pokaż okrąg'}
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: 7,
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            background: c.visible ? 'rgba(56,189,248,0.12)' : 'rgba(255,255,255,0.04)',
+                            color: c.visible ? c.color : '#64748b',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {c.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                        </button>
+                        {circleItems.length > 1 && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCircleItems((prev) => prev.filter((item) => item.id !== c.id));
+                            }}
+                            title="Usuń okrąg"
+                            style={{
+                              width: 26,
+                              height: 26,
+                              borderRadius: 7,
+                              border: '1px solid rgba(248,113,113,0.22)',
+                              background: 'rgba(248,113,113,0.08)',
+                              color: '#fca5a5',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {circleItems.length < 5 && (
+                    <button
+                      onClick={() => {
+                        const idx = circleItems.length;
+                        const newId = `c_${Date.now()}`;
+                        const subMap = ['₁', '₂', '₃', '₄', '₅'];
+                        const presetA = idx === 1 ? '3' : String(-idx);
+                        const presetB = idx === 1 ? '2' : String(idx);
+                        const presetR = '3';
+                        const na = Number(presetA);
+                        const nb = Number(presetB);
+                        const nr = Number(presetR);
+                        setCircleItems((prev) => [
+                          ...prev,
+                          {
+                            id: newId,
+                            name: `O${subMap[idx] || idx + 1}`,
+                            color: CURVE_PALETTE[idx % CURVE_PALETTE.length],
+                            visible: true,
+                            a: presetA,
+                            b: presetB,
+                            r: presetR,
+                            d: formatNumber(-2 * na),
+                            e: formatNumber(-2 * nb),
+                            f: formatNumber(na * na + nb * nb - nr * nr),
+                          },
+                        ]);
+                        setActiveCircleId(newId);
+                      }}
+                      style={{
+                        border: '1px dashed rgba(56,189,248,0.4)',
+                        background: 'rgba(56,189,248,0.06)',
+                        color: '#7dd3fc',
+                        borderRadius: 8,
+                        padding: '5px 8px',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Plus size={13} /> Dodaj kolejny okrąg
+                    </button>
+                  )}
+                </div>
+
+                {renderCirclesSvg()}
+
+                {/* Własności aktywnego okręgu */}
+                {activeCircle.valid ? (
+                  <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 10, padding: '8px 10px', border: '1px solid rgba(255,255,255,0.08)', fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ fontWeight: 700, color: activeCircle.color }}>
+                      Parametry okręgu {activeCircle.name}:
+                    </div>
+                    <div style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#e2e8f0' }}>
+                      {activeCircle.canonicalEq} &nbsp;|&nbsp; {activeCircle.generalEq}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 4, color: '#cbd5e1', marginTop: 2 }}>
+                      <span>Środek S = ({formatNumber(activeCircle.numA)}, {formatNumber(activeCircle.numB)})</span>
+                      <span>Promień r = {formatNumber(activeCircle.numR)} (2r = {formatNumber(activeCircle.numR * 2)})</span>
+                      <span>Pole P = {formatNumber(activeCircle.numR ** 2)}π ≈ {formatNumber(Math.PI * activeCircle.numR ** 2)}</span>
+                      <span>Obwód L = {formatNumber(activeCircle.numR * 2)}π ≈ {formatNumber(2 * Math.PI * activeCircle.numR)}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ color: '#f87171', fontSize: 12, padding: 8, background: 'rgba(248,113,113,0.1)', borderRadius: 8 }}>
+                    {activeCircle.error}
+                  </div>
+                )}
+
+                {/* Wzajemne położenie i punkty przecięcia dwóch okręgów */}
+                {circlePairAnalysis && (
+                  <div style={{ background: 'rgba(251, 191, 36, 0.08)', border: '1px solid rgba(251, 191, 36, 0.25)', borderRadius: 10, padding: '7px 10px', fontSize: 11.5 }}>
+                    <div style={{ fontWeight: 700, color: '#fbbf24' }}>
+                      Wzajemne położenie ({circlePairAnalysis.c1Name}, {circlePairAnalysis.c2Name}):
+                    </div>
+                    <div style={{ color: '#f8fafc', marginTop: 2 }}>
+                      {circlePairAnalysis.relation} (|S₁S₂| = {formatNumber(circlePairAnalysis.dist)})
+                    </div>
+                    {circlePairAnalysis.points.length > 0 && (
+                      <div style={{ color: '#fde68a', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', marginTop: 2 }}>
+                        {circlePairAnalysis.points
+                          .map((pt, i) => `P${i + 1} = (${formatNumber(pt.x)}, ${formatNumber(pt.y)})`)
+                          .join('   |   ')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {onPlotGraphOnBoard && visibleValidCircles.length > 0 && (
+                  <button
+                    onClick={handlePlotAllVisibleCircles}
+                    style={{
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      background: 'linear-gradient(135deg, rgba(2,132,199,0.9), rgba(37,99,235,0.9))',
+                      color: '#ffffff',
+                      borderRadius: 10,
+                      padding: '8px 12px',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Wrysuj okręgi na tablicy (jako jeden obiekt)
                   </button>
                 )}
               </>

@@ -411,10 +411,20 @@ export function shapeToPolylines(shape: ShapeElement): { polylines: Point[][]; i
       applyRot([{ x: x + width - arrowLen, y: cy - arrowLen * 0.5 }, { x: x + width, y: cy }, { x: x + width - arrowLen, y: cy + arrowLen * 0.5 }]),
       applyRot([{ x: cx - arrowLen * 0.5, y: y + arrowLen }, { x: cx, y }, { x: cx + arrowLen * 0.5, y: y + arrowLen }]),
     ];
-    if (shapeType === 'function_graph' && shape.graphSegments) {
-      for (const seg of shape.graphSegments) {
-        if (seg.length >= 2) {
-          lines.push(applyRot(seg.map((pt) => ({ x: x + pt.x * width, y: y + pt.y * height }))));
+    if (shapeType === 'function_graph') {
+      if (shape.graphCurves && shape.graphCurves.length > 0) {
+        for (const curve of shape.graphCurves) {
+          for (const seg of curve.segments) {
+            if (seg.length >= 2) {
+              lines.push(applyRot(seg.map((pt) => ({ x: x + pt.x * width, y: y + pt.y * height }))));
+            }
+          }
+        }
+      } else if (shape.graphSegments) {
+        for (const seg of shape.graphSegments) {
+          if (seg.length >= 2) {
+            lines.push(applyRot(seg.map((pt) => ({ x: x + pt.x * width, y: y + pt.y * height }))));
+          }
         }
       }
     }

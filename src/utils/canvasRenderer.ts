@@ -584,30 +584,51 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
       ctx.font = `600 ${Math.max(9, fontSize * 0.85)}px sans-serif`;
       ctx.fillText('0', cx - fontSize * 0.95, cy + fontSize * 1.05);
 
-      if (shapeType === 'function_graph' && shape.graphSegments && shape.graphSegments.length > 0) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, width, height);
-        ctx.clip();
-        ctx.strokeStyle = shape.graphCurveColor || '#2563eb';
-        ctx.lineWidth = Math.max(2, shape.strokeWidth * 1.45);
-        for (const seg of shape.graphSegments) {
-          if (seg.length < 2) continue;
-          ctx.beginPath();
-          ctx.moveTo(x + seg[0].x * width, y + seg[0].y * height);
-          for (let i = 1; i < seg.length; i++) {
-            ctx.lineTo(x + seg[i].x * width, y + seg[i].y * height);
-          }
-          ctx.stroke();
-        }
-        ctx.restore();
+      if (shapeType === 'function_graph') {
+        const curvesToDraw =
+          shape.graphCurves && shape.graphCurves.length > 0
+            ? shape.graphCurves
+            : shape.graphSegments && shape.graphSegments.length > 0
+              ? [
+                  {
+                    segments: shape.graphSegments,
+                    color: shape.graphCurveColor || '#2563eb',
+                    label: shape.graphLabel,
+                  },
+                ]
+              : [];
 
-        if (shape.graphLabel) {
+        if (curvesToDraw.length > 0) {
           ctx.save();
-          ctx.fillStyle = shape.graphCurveColor || '#2563eb';
-          ctx.font = `600 ${Math.max(11, Math.min(16, Math.min(Math.abs(width), Math.abs(height)) * 0.055))}px sans-serif`;
-          ctx.fillText(shape.graphLabel, x + 8, y + 18);
+          ctx.beginPath();
+          ctx.rect(x, y, width, height);
+          ctx.clip();
+          ctx.lineWidth = Math.max(2, shape.strokeWidth * 1.45);
+          for (const curve of curvesToDraw) {
+            ctx.strokeStyle = curve.color || '#2563eb';
+            for (const seg of curve.segments) {
+              if (seg.length < 2) continue;
+              ctx.beginPath();
+              ctx.moveTo(x + seg[0].x * width, y + seg[0].y * height);
+              for (let i = 1; i < seg.length; i++) {
+                ctx.lineTo(x + seg[i].x * width, y + seg[i].y * height);
+              }
+              ctx.stroke();
+            }
+          }
           ctx.restore();
+
+          const labelFontSize = Math.max(10, Math.min(14, Math.min(Math.abs(width), Math.abs(height)) * 0.05));
+          let labelIdx = 0;
+          for (const curve of curvesToDraw) {
+            if (!curve.label) continue;
+            ctx.save();
+            ctx.fillStyle = curve.color || '#2563eb';
+            ctx.font = `600 ${labelFontSize}px sans-serif`;
+            ctx.fillText(curve.label, x + 8, y + 18 + labelIdx * (labelFontSize + 4));
+            ctx.restore();
+            labelIdx++;
+          }
         }
       }
       break;

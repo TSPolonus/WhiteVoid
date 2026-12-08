@@ -48,6 +48,17 @@ export interface StrokeElement {
   userId?: string;
 }
 
+export interface GraphCurve {
+  segments: Point[][];
+  color: string;
+  label?: string;
+}
+
+export interface BoardPlotPayload {
+  curves: GraphCurve[];
+  toastLabel: string;
+}
+
 export interface ShapeElement {
   id: string;
   type: 'shape';
@@ -65,6 +76,7 @@ export interface ShapeElement {
   graphSegments?: Point[][];
   graphLabel?: string;
   graphCurveColor?: string;
+  graphCurves?: GraphCurve[];
   timestamp: number;
   userId?: string;
 }
