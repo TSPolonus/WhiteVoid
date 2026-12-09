@@ -632,6 +632,15 @@ export function eraseShapeWithSegment(
     return { elements: [shape], changed: false };
   }
 
+  const isStraightShape = ![
+    'circle',
+    'ellipse',
+    'heart',
+    'parabola',
+    'curly_brace',
+    'cylinder_3d',
+  ].includes(shape.shapeType);
+
   const pieces: StrokeElement[] = result.map((pts) => ({
     id: 'stroke_' + Math.random().toString(36).substring(2, 9),
     type: 'stroke',
@@ -640,8 +649,10 @@ export function eraseShapeWithSegment(
     color: shape.color,
     size: shape.strokeWidth,
     opacity: 1,
+    straight: isStraightShape || undefined,
     timestamp: Date.now(),
     userId: shape.userId,
+    groupId: shape.groupId,
   }));
 
   return { elements: pieces, changed: true };

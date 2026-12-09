@@ -25,6 +25,8 @@ export function generateRoomCode(): string {
   return result;
 }
 
+export const LOBBY_INACTIVITY_TTL_MS = 12 * 60 * 60 * 1000;
+
 export interface NetworkCallbacks {
   onElementAdd: (el: CanvasElement) => void;
   onElementUpdate: (el: CanvasElement) => void;
@@ -41,6 +43,7 @@ export interface NetworkCallbacks {
   onForceRefreshAll?: (elements: CanvasElement[], settings: BoardSettings) => void;
   onBoardSettingsUpdate?: (settings: Partial<BoardSettings>) => void;
   onNetworkError?: () => void;
+  onLobbyExpired?: (reason: string) => void;
 }
 
 interface WireEnvelope {
@@ -75,6 +78,10 @@ export class BoardNetworkManager {
   private passwordAttempt?: string;
   private hasReceivedJoinAck: boolean = false;
   private hasConnectedOnce: boolean = false;
+  private lastActivityTime: number = Date.now();
+  private lastMetaPublishTime: number = 0;
+  private expiryCheckTimer: number | null = null;
+  private isDeactivated: boolean = false;
 
   constructor(
     callbacks: NetworkCallbacks,
@@ -97,6 +104,9 @@ export class BoardNetworkManager {
     this.roomCode = roomCode.toUpperCase().trim();
     this.passwordAttempt = passwordAttempt;
     this.hasConnectedOnce = false;
+    this.isDeactivated = false;
+    this.lastActivityTime = Date.now();
+    this.lastMetaPublishTime = 0;
     this.disconnect();
     this.callbacks.onConnectionStatusChange('connecting');
 
@@ -123,10 +133,11 @@ export class BoardNetworkManager {
 
       const broadcastTopic = `infdraw/v4/${cleanCode}/broadcast`;
       const directTopic = `infdraw/v4/${cleanCode}/direct/${this.myUserId}`;
+      const metaTopic = `infdraw/v4/${cleanCode}/meta`;
 
       client.on('connect', () => {
-        // Subskrybuj kanał wspólny pokoju oraz kanał wiadomości bezpośrednich z QoS 1
-        client.subscribe([broadcastTopic, directTopic], { qos: 1 }, (err) => {
+        // Subskrybuj kanał wspólny pokoju, wiadomości bezpośrednie oraz metadane aktywności z QoS 1
+        client.subscribe([broadcastTopic, directTopic, metaTopic], { qos: 1 }, (err) => {
           if (err) {
             console.warn('Błąd subskrypcji kanałów MQTT:', err);
             return;
@@ -147,11 +158,14 @@ export class BoardNetworkManager {
             // Jeśli w ciągu 2.2s nikt nie odpowie (brak istniejących uczestników), stajemy się Hostem
             if (this.joinAckTimer) clearTimeout(this.joinAckTimer);
             this.joinAckTimer = window.setTimeout(() => {
-              if (!this.hasReceivedJoinAck) {
+              if (!this.hasReceivedJoinAck && !this.isDeactivated) {
                 this.isHost = true;
                 this.callbacks.onConnectionStatusChange('host');
+                this.publishRoomMeta(true, true);
               }
             }, 2200);
+          } else if (this.isHost && !this.isDeactivated) {
+            this.publishRoomMeta(true);
           }
 
           this.startHeartbeat();
@@ -159,14 +173,44 @@ export class BoardNetworkManager {
         });
       });
 
-      client.on('message', (_topic: string, payload: Uint8Array) => {
+      client.on('message', (topic: string, payload: Uint8Array) => {
         try {
           const rawStr = new TextDecoder('utf-8').decode(payload);
+
+          if (topic.endsWith('/meta')) {
+            const meta = JSON.parse(rawStr) as { lastActive?: number; active?: boolean };
+            const isExpired =
+              meta.active === false ||
+              (typeof meta.lastActive === 'number' &&
+                Date.now() - meta.lastActive > LOBBY_INACTIVITY_TTL_MS);
+            if (isExpired && !this.isDeactivated) {
+              if (this.expiryCheckTimer) clearTimeout(this.expiryCheckTimer);
+              this.expiryCheckTimer = window.setTimeout(() => {
+                if (this.knownPeers.size === 0 && !this.hasReceivedJoinAck && !this.isDeactivated) {
+                  this.lastActivityTime = meta.lastActive || Date.now();
+                  this.publishRoomMeta(false, true);
+                  this.isDeactivated = true;
+                  this.disconnect();
+                  this.callbacks.onLobbyExpired?.(
+                    'Lobby wygasło po 12 godzinach braku aktywności i zostało dezaktywowane.'
+                  );
+                }
+              }, 900);
+            }
+            return;
+          }
+
           const envelope: WireEnvelope = JSON.parse(rawStr);
 
           // Ignoruj echo własnych wiadomości
           if (envelope.senderId === this.myUserId) {
             return;
+          }
+
+          this.lastActivityTime = Date.now();
+          if (this.expiryCheckTimer) {
+            clearTimeout(this.expiryCheckTimer);
+            this.expiryCheckTimer = null;
           }
 
           // Zaktualizuj obecność nadawcy w lobby
@@ -215,6 +259,23 @@ export class BoardNetworkManager {
     }
   }
 
+  private publishRoomMeta(active: boolean, force = false) {
+    if (!this.client || !this.client.connected || !this.roomCode) return;
+    if (this.isDeactivated && active) return;
+    const now = Date.now();
+    if (!force && active && now - this.lastMetaPublishTime < 30000) return;
+    this.lastMetaPublishTime = now;
+    const cleanCode = this.roomCode.replace(/[^A-Z0-9]/g, '');
+    const metaTopic = `infdraw/v4/${cleanCode}/meta`;
+    try {
+      this.client.publish(
+        metaTopic,
+        JSON.stringify({ lastActive: this.lastActivityTime, active }),
+        { qos: 1, retain: true }
+      );
+    } catch {}
+  }
+
   private startHeartbeat() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.cleanupTimer) clearInterval(this.cleanupTimer);
@@ -225,9 +286,15 @@ export class BoardNetworkManager {
     // 1. Regularny Heartbeat co 4 sekundy
     this.heartbeatTimer = window.setInterval(() => {
       this.publishToTopic(broadcastTopic, { type: 'ping' });
+      if (this.knownPeers.size > 0) {
+        this.lastActivityTime = Date.now();
+      }
+      if (!this.isDeactivated && Date.now() - this.lastMetaPublishTime >= 300000) {
+        this.publishRoomMeta(true, true);
+      }
     }, 4000);
 
-    // 2. Czyszczenie nieaktywnych uczestników co 2 sekundy (timeout 14s)
+    // 2. Czyszczenie nieaktywnych uczestników co 2 sekundy (timeout 14s) + dezaktywacja pustego lobby po 12h
     this.cleanupTimer = window.setInterval(() => {
       const now = Date.now();
       for (const [peerId, info] of this.knownPeers) {
@@ -237,10 +304,27 @@ export class BoardNetworkManager {
         }
       }
 
+      if (this.knownPeers.size > 0) {
+        this.lastActivityTime = now;
+      }
+
       // Jeśli wszyscy opuścili pokój, przejmij rolę Hosta
       if (this.knownPeers.size === 0 && !this.isHost) {
         this.isHost = true;
         this.callbacks.onConnectionStatusChange('host');
+      }
+
+      if (
+        this.knownPeers.size === 0 &&
+        !this.isDeactivated &&
+        now - this.lastActivityTime >= LOBBY_INACTIVITY_TTL_MS
+      ) {
+        this.publishRoomMeta(false, true);
+        this.isDeactivated = true;
+        this.disconnect();
+        this.callbacks.onLobbyExpired?.(
+          'Lobby wygasło po 12 godzinach braku aktywności i zostało dezaktywowane.'
+        );
       }
     }, 2000);
   }
@@ -405,6 +489,15 @@ export class BoardNetworkManager {
   }
 
   public broadcast(msg: NetworkMessage) {
+    if (
+      msg.type === 'element_add' ||
+      msg.type === 'element_update' ||
+      msg.type === 'element_delete' ||
+      msg.type === 'board_sync'
+    ) {
+      this.lastActivityTime = Date.now();
+      this.publishRoomMeta(true);
+    }
     const cleanCode = this.roomCode.replace(/[^A-Z0-9]/g, '');
     const broadcastTopic = `infdraw/v4/${cleanCode}/broadcast`;
     this.publishToTopic(broadcastTopic, msg);
@@ -447,6 +540,10 @@ export class BoardNetworkManager {
     if (this.joinAckTimer) {
       clearTimeout(this.joinAckTimer);
       this.joinAckTimer = null;
+    }
+    if (this.expiryCheckTimer) {
+      clearTimeout(this.expiryCheckTimer);
+      this.expiryCheckTimer = null;
     }
 
     this.knownPeers.clear();

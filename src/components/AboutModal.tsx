@@ -144,7 +144,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
                   borderRadius: 6,
                 }}
               >
-                v2.11.1
+                v2.12.0
               </span>
             </div>
             <p style={{ margin: 0, color: '#cbd5e1' }}>
@@ -211,21 +211,80 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
               }}
             >
               <li>
-                <strong>React 19</strong> (MIT License) © Meta Platforms, Inc.
+                <strong>React &amp; React DOM 19</strong> (MIT License) © Meta Platforms, Inc.
               </li>
               <li>
-                <strong>Lucide Icons</strong> (ISC License) © Lucide Contributors
-              </li>
-              <li>
-                <strong>PeerJS</strong> (MIT License) © Michelle Bu, Spencer Tipping & PeerJS Contributors
+                <strong>Lucide Icons</strong> (ISC License) © Lucide Contributors — częściowo na bazie{' '}
+                <strong>Feather Icons</strong> (MIT License) © 2013–2023 Cole Bemis
               </li>
               <li>
                 <strong>MQTT.js</strong> (MIT License) © Matteo Collina and MQTT.js contributors
               </li>
               <li>
+                <strong>PeerJS</strong> (MIT License) © Michelle Bu, Spencer Tipping &amp; PeerJS Contributors
+              </li>
+              <li>
                 <strong>Vite</strong> (MIT License) © Yuxi (Evan) You and Vite contributors
               </li>
             </ul>
+
+            <details
+              style={{
+                marginTop: 8,
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: 8,
+                padding: '6px 10px',
+              }}
+            >
+              <summary
+                style={{
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#7dd3fc',
+                  outline: 'none',
+                }}
+              >
+                Pełne teksty licencji Open Source (MIT / ISC)
+              </summary>
+              <div
+                style={{
+                  marginTop: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: 11,
+                  lineHeight: 1.45,
+                  color: '#94a3b8',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                <div>
+                  <strong>MIT License</strong> (React, React DOM, Feather Icons, MQTT.js, PeerJS, Vite):
+                  {'\n'}Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the &ldquo;Software&rdquo;), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED &ldquo;AS IS&rdquo;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+                </div>
+                <div>
+                  <strong>ISC License</strong> (Lucide Icons):
+                  {'\n'}Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies. THE SOFTWARE IS PROVIDED &ldquo;AS IS&rdquo; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+                </div>
+              </div>
+            </details>
+          </div>
+
+          {/* Prywatność i przetwarzanie danych (RODO) */}
+          <div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#38bdf8', marginBottom: 4 }}>
+              Prywatność i przetwarzanie danych (RODO)
+            </div>
+            <p style={{ margin: 0, color: '#cbd5e1' }}>
+              W trybie <strong>Solo</strong> wszystkie rysunki, kształty, teksty, zdjęcia i ustawienia
+              są przechowywane wyłącznie lokalnie w Twojej przeglądarce (IndexedDB / localStorage) i nie są
+              nigdy wysyłane na zewnętrzne serwery. Aplikacja nie zbiera danych analitycznych ani plików
+              cookie śledzących. W trybie <strong>Lobby</strong> zawartość tablicy jest przesyłana na
+              żywo przez publiczne brokery MQTT WSS wyłącznie między uczestnikami pokoju o tym samym
+              kodzie; nieaktywne lobby jest automatycznie dezaktywowane po 12 godzinach.
+            </p>
           </div>
 
           {/* Twórca */}

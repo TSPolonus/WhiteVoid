@@ -308,83 +308,131 @@ export interface DetectedShapeResult {
   points?: Point[];
 }
 
+function simplifyOpenPath(pts: Point[], bboxDiag: number): Point[] {
+  if (pts.length <= 2) return pts;
+  const eps = Math.max(10, bboxDiag * 0.065);
+  const simp = rdp(pts, eps);
+
+  // Odrzuć mikro-haczyki na początku lub końcu kreski od oderwania rysika
+  const minEndSeg = Math.max(10, bboxDiag * 0.055);
+  while (simp.length > 3 && distance(simp[0], simp[1]) < minEndSeg) {
+    simp.shift();
+  }
+  while (simp.length > 3 && distance(simp[simp.length - 1], simp[simp.length - 2]) < minEndSeg) {
+    simp.pop();
+  }
+
+  let pruned = true;
+  while (pruned && simp.length > 3) {
+    pruned = false;
+    for (let i = 1; i < simp.length - 1; i++) {
+      if (getVertexAngle(simp[i - 1], simp[i], simp[i + 1]) > 162) {
+        simp.splice(i, 1);
+        pruned = true;
+        break;
+      }
+    }
+  }
+  return simp;
+}
+
 function detectOpenAngle(pts: Point[], bboxDiag: number): DetectedShapeResult | null {
   if (pts.length < 4) return null;
   const p0 = pts[0];
   const pn = pts[pts.length - 1];
 
-  let cornerIdx = -1;
+  const candidateIndices: number[] = [];
   let maxDist = 0;
+  let farthestIdx = -1;
   for (let i = 1; i < pts.length - 1; i++) {
     const d = distanceToSegment(pts[i], p0, pn);
     if (d > maxDist) {
       maxDist = d;
-      cornerIdx = i;
+      farthestIdx = i;
     }
   }
-  if (cornerIdx <= 0 || cornerIdx >= pts.length - 1 || maxDist < Math.max(12, bboxDiag * 0.12)) {
-    return null;
+  if (farthestIdx > 0 && farthestIdx < pts.length - 1 && maxDist >= Math.max(10, bboxDiag * 0.10)) {
+    candidateIndices.push(farthestIdx);
   }
 
-  const corner = pts[cornerIdx];
-  const arm1 = pts.slice(0, cornerIdx + 1);
-  const arm2 = pts.slice(cornerIdx);
-  const arm1Len = distance(p0, corner);
-  const arm2Len = distance(corner, pn);
-  if (arm1Len < 18 || arm2Len < 18) return null;
-
-  // Zabezpieczenie przed rozpoznaniem domkniętej pętli jako kąta otwartego
-  if (distance(p0, pn) < Math.max(16, Math.min(arm1Len, arm2Len) * 0.12)) {
-    return null;
+  const openRdp = simplifyOpenPath(pts, bboxDiag);
+  if (openRdp.length === 3) {
+    let bestRdpIdx = -1;
+    let bestRdpD = Infinity;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const d = distance(pts[i], openRdp[1]);
+      if (d < bestRdpD) {
+        bestRdpD = d;
+        bestRdpIdx = i;
+      }
+    }
+    if (bestRdpIdx > 0 && bestRdpIdx < pts.length - 1 && !candidateIndices.includes(bestRdpIdx)) {
+      candidateIndices.push(bestRdpIdx);
+    }
   }
 
-  const cornerAngle = getVertexAngle(p0, corner, pn);
-  if (cornerAngle < 10 || cornerAngle > 168) return null;
+  for (const cornerIdx of candidateIndices) {
+    const corner = pts[cornerIdx];
+    const arm1 = pts.slice(0, cornerIdx + 1);
+    const arm2 = pts.slice(cornerIdx);
+    const arm1Len = distance(p0, corner);
+    const arm2Len = distance(corner, pn);
+    if (arm1Len < 18 || arm2Len < 18) continue;
 
-  let maxDev1 = 0;
-  let sqSum1 = 0;
-  for (const p of arm1) {
-    const d = distanceToSegment(p, p0, corner);
-    if (d > maxDev1) maxDev1 = d;
-    sqSum1 += d * d;
+    // Zabezpieczenie przed rozpoznaniem w pełni domkniętej pętli jako kąta otwartego
+    if (distance(p0, pn) < Math.max(16, Math.min(arm1Len, arm2Len) * 0.12)) {
+      continue;
+    }
+
+    const cornerAngle = getVertexAngle(p0, corner, pn);
+    if (cornerAngle < 10 || cornerAngle > 168) continue;
+
+    let maxDev1 = 0;
+    let sqSum1 = 0;
+    for (const p of arm1) {
+      const d = distanceToSegment(p, p0, corner);
+      if (d > maxDev1) maxDev1 = d;
+      sqSum1 += d * d;
+    }
+    const rmsDev1 = Math.sqrt(sqSum1 / Math.max(1, arm1.length));
+
+    let maxDev2 = 0;
+    let sqSum2 = 0;
+    for (const p of arm2) {
+      const d = distanceToSegment(p, corner, pn);
+      if (d > maxDev2) maxDev2 = d;
+      sqSum2 += d * d;
+    }
+    const rmsDev2 = Math.sqrt(sqSum2 / Math.max(1, arm2.length));
+
+    if (
+      maxDev1 >= Math.max(22, arm1Len * 0.22) ||
+      rmsDev1 >= Math.max(12, arm1Len * 0.13) ||
+      pathLength(arm1) / Math.max(1, arm1Len) >= 1.32 ||
+      maxDev2 >= Math.max(22, arm2Len * 0.22) ||
+      rmsDev2 >= Math.max(12, arm2Len * 0.13) ||
+      pathLength(arm2) / Math.max(1, arm2Len) >= 1.32
+    ) {
+      continue;
+    }
+
+    // Nie przechwytuj typowej strzałki (bardzo mały grot na końcu długiego ramienia)
+    if (cornerAngle < 48 && arm2Len < arm1Len * 0.28 && arm2Len < bboxDiag * 0.28) {
+      continue;
+    }
+
+    const verts = [p0, corner, pn];
+    const vbb = bboxFromPoints(verts);
+    return {
+      shapeType: 'angle',
+      x: vbb.minX,
+      y: vbb.minY,
+      width: vbb.width,
+      height: vbb.height,
+      points: verts,
+    };
   }
-  const rmsDev1 = Math.sqrt(sqSum1 / Math.max(1, arm1.length));
-
-  let maxDev2 = 0;
-  let sqSum2 = 0;
-  for (const p of arm2) {
-    const d = distanceToSegment(p, corner, pn);
-    if (d > maxDev2) maxDev2 = d;
-    sqSum2 += d * d;
-  }
-  const rmsDev2 = Math.sqrt(sqSum2 / Math.max(1, arm2.length));
-
-  if (
-    maxDev1 >= Math.max(18, arm1Len * 0.18) ||
-    rmsDev1 >= Math.max(10, arm1Len * 0.10) ||
-    pathLength(arm1) / Math.max(1, arm1Len) >= 1.28 ||
-    maxDev2 >= Math.max(18, arm2Len * 0.18) ||
-    rmsDev2 >= Math.max(10, arm2Len * 0.10) ||
-    pathLength(arm2) / Math.max(1, arm2Len) >= 1.28
-  ) {
-    return null;
-  }
-
-  // Nie przechwytuj typowej strzałki (bardzo mały grot na końcu długiego ramienia)
-  if (cornerAngle < 48 && arm2Len < arm1Len * 0.28 && arm2Len < bboxDiag * 0.28) {
-    return null;
-  }
-
-  const verts = [p0, corner, pn];
-  const vbb = bboxFromPoints(verts);
-  return {
-    shapeType: 'angle',
-    x: vbb.minX,
-    y: vbb.minY,
-    width: vbb.width,
-    height: vbb.height,
-    points: verts,
-  };
+  return null;
 }
 
 export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
@@ -652,19 +700,27 @@ export function detectShape(rawPoints: Point[]): DetectedShapeResult | null {
     verts = rdpVerts;
   }
 
-  // 5. TRÓJKĄT (nigdy nie domykaj otwartego kąta w trójkąt!)
+  // 5. TRÓJKĄT (nigdy nie domykaj otwartego 2-ramiennego kąta w trójkąt!)
   if (verts.length === 3) {
-    if (!hasOvershoot && startEndDist > Math.max(42, totalLen * 0.18)) {
-      let cornerIdx = Math.floor(points.length / 2);
-      let maxDist = -1;
-      for (let i = 1; i < points.length - 1; i++) {
-        const d = distanceToSegment(points[i], rawP0, rawPn);
-        if (d > maxDist) {
-          maxDist = d;
-          cornerIdx = i;
+    const openRdp = simplifyOpenPath(points, bboxDiag);
+    const isTrulyClosedTriangle =
+      openRdp.length >= 4 && (hasOvershoot || startEndDist < Math.max(38, totalLen * 0.16));
+    if (!isTrulyClosedTriangle) {
+      let angleVerts: Point[];
+      if (openRdp.length === 3) {
+        angleVerts = openRdp;
+      } else {
+        let cornerIdx = Math.floor(points.length / 2);
+        let maxDist = -1;
+        for (let i = 1; i < points.length - 1; i++) {
+          const d = distanceToSegment(points[i], rawP0, rawPn);
+          if (d > maxDist) {
+            maxDist = d;
+            cornerIdx = i;
+          }
         }
+        angleVerts = [rawP0, points[cornerIdx], rawPn];
       }
-      const angleVerts = [rawP0, points[cornerIdx], rawPn];
       const abb = bboxFromPoints(angleVerts);
       return {
         shapeType: 'angle',

@@ -27,6 +27,12 @@
         -webkit-user-select: none;
         user-select: none;
       }
+      input, textarea, [contenteditable="true"] {
+        -webkit-user-select: text !important;
+        user-select: text !important;
+        touch-action: manipulation !important;
+        -webkit-touch-callout: default !important;
+      }
       html, body, #root {
         width: 100%;
         height: 100%;

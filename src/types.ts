@@ -45,6 +45,7 @@ export interface StrokeElement {
   color: string;
   size: number;
   opacity: number;
+  straight?: boolean;
   timestamp: number;
   userId?: string;
   groupId?: string;

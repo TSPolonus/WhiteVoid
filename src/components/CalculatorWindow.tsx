@@ -447,6 +447,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     'x - y = 1',
   ]);
   const [activeSysIdx, setActiveSysIdx] = useState<number>(0);
+  const [showEqKeyboard, setShowEqKeyboard] = useState<boolean>(true);
   const sysInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const singleEqSolution = useMemo(() => {
@@ -467,7 +468,7 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     [systemEquations, angleMode]
   );
 
-  const insertIntoSystemRow = (snippet: string) => {
+  const insertIntoSystemRow = (snippet: string, cursorBackChars = 0) => {
     const idx = Math.max(0, Math.min(systemEquations.length - 1, activeSysIdx));
     const el = sysInputRefs.current[idx];
     const currentVal = systemEquations[idx] || '';
@@ -478,10 +479,38 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
     window.requestAnimationFrame(() => {
       const target = sysInputRefs.current[idx];
       if (target) {
-        const pos = start + snippet.length;
+        const pos = Math.max(0, start + snippet.length - cursorBackChars);
         target.focus();
         target.setSelectionRange(pos, pos);
       }
+    });
+  };
+
+  const backspaceSystemRow = () => {
+    const idx = Math.max(0, Math.min(systemEquations.length - 1, activeSysIdx));
+    const el = sysInputRefs.current[idx];
+    const currentVal = systemEquations[idx] || '';
+    const start = el?.selectionStart ?? currentVal.length;
+    const end = el?.selectionEnd ?? currentVal.length;
+    if (start === 0 && end === 0) return;
+    const delStart = start === end ? start - 1 : start;
+    const nextVal = currentVal.slice(0, Math.max(0, delStart)) + currentVal.slice(end);
+    setSystemEquations((prev) => prev.map((row, rIdx) => (rIdx === idx ? nextVal : row)));
+    window.requestAnimationFrame(() => {
+      const target = sysInputRefs.current[idx];
+      if (target) {
+        const pos = Math.max(0, delStart);
+        target.focus();
+        target.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
+  const clearSystemRow = () => {
+    const idx = Math.max(0, Math.min(systemEquations.length - 1, activeSysIdx));
+    setSystemEquations((prev) => prev.map((row, rIdx) => (rIdx === idx ? '' : row)));
+    window.requestAnimationFrame(() => {
+      sysInputRefs.current[idx]?.focus();
     });
   };
 
@@ -2362,6 +2391,476 @@ export const CalculatorWindow: React.FC<CalculatorWindowProps> = ({
                     )}
                   </>
                 )}
+
+                {/* Pełna klawiatura naukowa dla równań i układów równań */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 2 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 600 }}>
+                      Klawiatura naukowa (równania i układy)
+                    </span>
+                    <button
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setShowEqKeyboard((p) => !p)}
+                      style={{
+                        border: '1px solid rgba(56,189,248,0.28)',
+                        background: 'rgba(56,189,248,0.1)',
+                        color: '#7dd3fc',
+                        borderRadius: 6,
+                        padding: '2px 8px',
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {showEqKeyboard ? 'Ukryj klawiaturę' : 'Pokaż klawiaturę'}
+                    </button>
+                  </div>
+
+                  {showEqKeyboard && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 5 }}>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{
+                          ...sciKeyStyle('fn'),
+                          background: secondFn ? 'rgba(56,189,248,0.28)' : 'rgba(255,255,255,0.08)',
+                          color: secondFn ? '#38bdf8' : '#e2e8f0',
+                        }}
+                        onClick={() => setSecondFn((p) => !p)}
+                      >
+                        2nd
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('π') : insertIntoSystemRow('pi')
+                        }
+                      >
+                        π
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('e') : insertIntoSystemRow('e')
+                        }
+                      >
+                        e
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('danger')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.clear() : clearSystemRow()
+                        }
+                      >
+                        C
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('danger')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.backspace() : backspaceSystemRow()
+                        }
+                        title="Cofnij"
+                      >
+                        <Delete size={14} />
+                      </button>
+
+                      {/* Wiersz potęg, ułamków i pierwiastków */}
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertPower(secondFn ? '3' : '2')
+                            : insertIntoSystemRow(secondFn ? '³' : '²')
+                        }
+                      >
+                        <span>
+                          a<sup style={{ color: '#38bdf8' }}>{secondFn ? '3' : '2'}</sup>
+                        </span>
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertPower()
+                            : insertIntoSystemRow('^()', 1)
+                        }
+                      >
+                        <span>
+                          a<sup style={{ color: '#38bdf8' }}>b</sup>
+                        </span>
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertFrac()
+                            : insertIntoSystemRow('()/()', 4)
+                        }
+                        title="Ułamek zwykły a/b"
+                      >
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            lineHeight: 0.9,
+                            fontSize: 10,
+                          }}
+                        >
+                          <span>a</span>
+                          <span style={{ width: 12, height: 1, background: '#38bdf8', margin: '1px 0' }} />
+                          <span style={{ color: '#7dd3fc' }}>b</span>
+                        </span>
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertRoot(secondFn ? '3' : undefined)
+                            : insertIntoSystemRow(secondFn ? 'cbrt()' : 'sqrt()', 1)
+                        }
+                      >
+                        {secondFn ? (
+                          <span>
+                            <sup style={{ color: '#38bdf8' }}>3</sup>√a
+                          </span>
+                        ) : (
+                          '√a'
+                        )}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertRoot('')
+                            : insertIntoSystemRow('root(, )', 3)
+                        }
+                      >
+                        <span>
+                          <sup style={{ color: '#38bdf8' }}>n</sup>√a
+                        </span>
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          const txt = secondFn ? 'asin()' : 'sin()';
+                          if (eqMode === 'single') eqEditorRef.current?.insertText(txt, 1);
+                          else insertIntoSystemRow(txt, 1);
+                        }}
+                      >
+                        {secondFn ? 'asin' : 'sin'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          const txt = secondFn ? 'acos()' : 'cos()';
+                          if (eqMode === 'single') eqEditorRef.current?.insertText(txt, 1);
+                          else insertIntoSystemRow(txt, 1);
+                        }}
+                      >
+                        {secondFn ? 'acos' : 'cos'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          const txt = secondFn ? 'atan()' : 'tan()';
+                          if (eqMode === 'single') eqEditorRef.current?.insertText(txt, 1);
+                          else insertIntoSystemRow(txt, 1);
+                        }}
+                      >
+                        {secondFn ? 'atan' : 'tan'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          const txt = secondFn ? 'acot()' : 'cot()';
+                          if (eqMode === 'single') eqEditorRef.current?.insertText(txt, 1);
+                          else insertIntoSystemRow(txt, 1);
+                        }}
+                      >
+                        {secondFn ? 'acot' : 'cot'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single'
+                            ? eqEditorRef.current?.insertAbs()
+                            : insertIntoSystemRow('abs()', 1)
+                        }
+                      >
+                        |a|
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          const txt = secondFn ? 'exp()' : 'ln()';
+                          if (eqMode === 'single') eqEditorRef.current?.insertText(txt, 1);
+                          else insertIntoSystemRow(txt, 1);
+                        }}
+                      >
+                        {secondFn ? 'eˣ' : 'ln'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          if (secondFn) {
+                            if (eqMode === 'single') {
+                              eqEditorRef.current?.insertText('10');
+                              eqEditorRef.current?.insertPower();
+                            } else {
+                              insertIntoSystemRow('10^()', 1);
+                            }
+                          } else {
+                            if (eqMode === 'single') eqEditorRef.current?.insertText('log()', 1);
+                            else insertIntoSystemRow('log()', 1);
+                          }
+                        }}
+                      >
+                        {secondFn ? '10ˣ' : 'log'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() => {
+                          if (secondFn) {
+                            if (eqMode === 'single') eqEditorRef.current?.insertLogBase();
+                            else insertIntoSystemRow('logb(, )', 3);
+                          } else {
+                            if (eqMode === 'single') eqEditorRef.current?.insertText('log2()', 1);
+                            else insertIntoSystemRow('log2()', 1);
+                          }
+                        }}
+                      >
+                        {secondFn ? (
+                          <span>
+                            log<sub style={{ color: '#38bdf8' }}>a</sub>b
+                          </span>
+                        ) : (
+                          'log₂'
+                        )}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('(') : insertIntoSystemRow('(')
+                        }
+                      >
+                        (
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('fn')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText(')') : insertIntoSystemRow(')')
+                        }
+                      >
+                        )
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('7') : insertIntoSystemRow('7')
+                        }
+                      >
+                        7
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('8') : insertIntoSystemRow('8')
+                        }
+                      >
+                        8
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('9') : insertIntoSystemRow('9')
+                        }
+                      >
+                        9
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{ ...sciKeyStyle('fn'), color: '#38bdf8', fontWeight: 700 }}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('x') : insertIntoSystemRow('x')
+                        }
+                      >
+                        x
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('op')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('÷') : insertIntoSystemRow('/')
+                        }
+                      >
+                        ÷
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('4') : insertIntoSystemRow('4')
+                        }
+                      >
+                        4
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('5') : insertIntoSystemRow('5')
+                        }
+                      >
+                        5
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('6') : insertIntoSystemRow('6')
+                        }
+                      >
+                        6
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{ ...sciKeyStyle('fn'), color: '#7dd3fc', fontWeight: 700 }}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText(', ') : insertIntoSystemRow('y')
+                        }
+                      >
+                        {eqMode === 'single' ? ',' : 'y'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('op')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('×') : insertIntoSystemRow('*')
+                        }
+                      >
+                        ×
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('1') : insertIntoSystemRow('1')
+                        }
+                      >
+                        1
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('2') : insertIntoSystemRow('2')
+                        }
+                      >
+                        2
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('3') : insertIntoSystemRow('3')
+                        }
+                      >
+                        3
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{ ...sciKeyStyle('fn'), color: '#7dd3fc', fontWeight: 700 }}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.moveCursor(-1) : insertIntoSystemRow('z')
+                        }
+                      >
+                        {eqMode === 'single' ? '◀' : 'z'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('op')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('−') : insertIntoSystemRow('-')
+                        }
+                      >
+                        −
+                      </button>
+
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('0') : insertIntoSystemRow('0')
+                        }
+                      >
+                        0
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('num')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('.') : insertIntoSystemRow('.')
+                        }
+                      >
+                        .
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{ ...sciKeyStyle('fn'), color: '#7dd3fc', fontWeight: 700 }}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.moveCursor(1) : insertIntoSystemRow('w')
+                        }
+                      >
+                        {eqMode === 'single' ? '▶' : 'w'}
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={{ ...sciKeyStyle('eq'), fontSize: 15 }}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText(' = ') : insertIntoSystemRow(' = ')
+                        }
+                      >
+                        =
+                      </button>
+                      <button
+                        onMouseDown={(e) => e.preventDefault()}
+                        style={sciKeyStyle('op')}
+                        onClick={() =>
+                          eqMode === 'single' ? eqEditorRef.current?.insertText('+') : insertIntoSystemRow('+')
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
+                </div>
               </>
             )}
 

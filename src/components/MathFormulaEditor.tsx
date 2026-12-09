@@ -366,8 +366,23 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
     }));
     const [isFocused, setIsFocused] = useState<boolean>(true);
     const containerRef = useRef<HTMLDivElement>(null);
+    const hiddenInputRef = useRef<HTMLInputElement>(null);
     const onChangeRef = useRef(onChange);
     onChangeRef.current = onChange;
+
+    const focusEditor = () => {
+      setIsFocused(true);
+      const inp = hiddenInputRef.current;
+      if (inp) {
+        try {
+          inp.focus({ preventScroll: true });
+        } catch {
+          inp.focus();
+        }
+      } else {
+        containerRef.current?.focus();
+      }
+    };
 
     // Emit serialized change whenever nodes update
     useEffect(() => {
@@ -648,14 +663,14 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
       backspace,
       clear,
       setFromPlain,
-      focus: () => {
-        setIsFocused(true);
-        containerRef.current?.focus();
-      },
+      focus: focusEditor,
     }));
 
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
       e.stopPropagation();
+      if (e.key === 'Unidentified' || e.key === 'Process' || e.nativeEvent.isComposing) {
+        return;
+      }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         moveCursor(-1);
@@ -700,12 +715,10 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
 
       return (
         <span
-          onMouseDown={(e) => {
-            e.preventDefault();
+          onClick={(e) => {
             e.stopPropagation();
-            setIsFocused(true);
             setCursor({ slotId, pos: slotNodes.length });
-            containerRef.current?.focus();
+            focusEditor();
           }}
           style={{
             display: 'inline-flex',
@@ -769,14 +782,12 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
       if (node.kind === 'char') {
         return (
           <span
-            onMouseDown={(e) => {
-              e.preventDefault();
+            onClick={(e) => {
               e.stopPropagation();
               const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
               const nextPos = e.clientX > rect.left + rect.width / 2 ? idx + 1 : idx;
-              setIsFocused(true);
               setCursor({ slotId: parentSlotId, pos: nextPos });
-              containerRef.current?.focus();
+              focusEditor();
             }}
             style={{
               padding: '0 0.5px',
@@ -899,19 +910,39 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
       return null;
     };
 
+    const handleHiddenInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const val = e.target.value;
+      if (!val) return;
+      e.target.value = '';
+      if (val === '^') {
+        insertPower();
+        return;
+      }
+      const normalized = val
+        .replace(/\*/g, '×')
+        .replace(/\//g, '÷')
+        .replace(/-/g, '−');
+      const filtered = Array.from(normalized)
+        .filter((ch) => /[0-9a-zA-Z+\-*/().%,!= ×÷−^]/.test(ch))
+        .join('');
+      if (filtered.includes('^')) {
+        const parts = filtered.split('^');
+        if (parts[0]) insertChars(parts[0]);
+        insertPower();
+      } else if (filtered) {
+        insertChars(filtered);
+      }
+    };
+
     return (
       <div
         ref={containerRef}
-        tabIndex={0}
-        onFocus={() => setIsFocused(true)}
-        onBlur={() => setIsFocused(false)}
-        onKeyDown={handleKeyDown}
-        onMouseDown={(e) => {
+        onClick={(e) => {
           e.stopPropagation();
-          setIsFocused(true);
-          containerRef.current?.focus();
+          focusEditor();
         }}
         style={{
+          position: 'relative',
           minHeight: compact ? 36 : 44,
           padding: compact ? '6px 9px' : '8px 10px',
           background: 'rgba(2, 6, 23, 0.72)',
@@ -929,6 +960,35 @@ export const MathFormulaEditor = forwardRef<MathFormulaEditorHandle, MathFormula
           boxSizing: 'border-box',
         }}
       >
+        <input
+          ref={hiddenInputRef}
+          type="text"
+          inputMode="text"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          aria-label={placeholder}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setIsFocused(false)}
+          onKeyDown={handleKeyDown}
+          onChange={handleHiddenInputChange}
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: 1,
+            height: 1,
+            opacity: 0,
+            fontSize: 16,
+            border: 'none',
+            padding: 0,
+            margin: 0,
+            background: 'transparent',
+            color: 'transparent',
+            pointerEvents: 'none',
+          }}
+        />
         {renderSlot(nodes, 'root')}
       </div>
     );

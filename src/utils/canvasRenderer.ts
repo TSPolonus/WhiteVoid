@@ -143,8 +143,10 @@ export function drawStroke(
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
 
-  if (points.length === 2) {
-    ctx.lineTo(points[1].x, points[1].y);
+  if (points.length === 2 || stroke.straight) {
+    for (let i = 1; i < points.length; i++) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
   } else {
     for (let i = 1; i < points.length - 1; i++) {
       const xc = (points[i].x + points[i + 1].x) / 2;

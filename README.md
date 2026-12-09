@@ -36,7 +36,7 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
   - *Tryb Prosty:* klasyczne działania arytmetyczne, procenty, zmiana znaku, pamięć (`MC`, `MR`, `M+`, `M−`), kopiowanie wyniku i historia obliczeń.
   - *Tryb Naukowy (rozszerzony, funkcje jak w Photomath bez dodawania zdjęć):*
     - **Wizualny edytor wyrażeń matematycznych:** potęgi z edytowalnym wykładnikiem w indeksie górnym, ułamki piętrowe, wartość bezwzględna, logarytmy o dowolnej podstawie oraz pierwiastki 2., 3. i dowolnego stopnia $n$ z klikalnym polem do wpisania stopnia i wnętrza pierwiastka, a także tryb `DEG`/`RAD`, `2nd`, `S⇔D`, kroki obliczeń, trygonometria, `n!`, `nCr`, `nPr` i `mod`.
-    - **Równania i układy równań dla wielu niewiadomych krok po kroku:** rozwiązywanie równań z `x` oraz dynamicznych układów równań (`2–5` równań z dowolną liczbą zmiennych, np. `x`, `y`, `z`, `w`, w tym z potęgami takimi jak $x^2$, $y^3$ i iloczynami zmiennych).
+    - **Równania i układy równań dla wielu niewiadomych krok po kroku:** rozwiązywanie równań z `x` oraz dynamicznych układów równań (`2–5` równań z dowolną liczbą zmiennych, np. `x`, `y`, `z`, `w`, w tym z potęgami takimi jak $x^2$, $y^3$ i iloczynami zmiennych), wyposażone w pełną 5-kolumnową **klawiaturę naukową** (potęgi, ułamki piętrowe, pierwiastki dowolnego stopnia, funkcje trygonometryczne, logarytmy i zmienne `x, y, z, w`).
     - **Analiza i wykresy wielu funkcji $f(x), g(x), \dots$:** nakładanie do 5 funkcji na jeden wspólny, powiększany wykres z interaktywnym przesuwaniem i zoomowaniem myszką, szybkimi presetami zakresów (`[-5,5]`, `[-10,10]`, `[-2π,2π]`), przełącznikiem `Auto Y` / `Ręczny Y`, przyciskiem oka oraz klikalną legendą widoczności pod wykresem; automatycznie wyznacza wartość $f(x_0)$, pochodną $f'(x_0)$, całkę oznaczoną $\int_a^b f(x)\,dx$, miejsca zerowe oraz **punkty przecięcia wszystkich widocznych funkcji**, a jednym kliknięciem wrysowuje cały wykres na tablicę jako jeden obiekt.
     - **Wykresy okręgów (`Okręgi`):** bezpośrednie wpisywanie równań okręgów w postaci $(x - a)^2 + (y - b)^2 = r^2$, $(x - a)^2 + (y - b)^2 = 0$ lub ogólnej $x^2 + y^2 + Dx + Ey + F = 0$ z ikoną oka, powiększanym podglądem 1:1, obliczaniem środka, promienia, pola, obwodu, wzajemnego położenia i punktów przecięcia dwóch okręgów oraz wrysowywaniem na tablicę.
     - **Narzędzia liczbowe:** rozkład na czynniki pierwsze z listą dzielników, obliczanie `NWD` i `NWW` (algorytm Euklidesa), skracanie ułamków zwykłych oraz konwerter systemów liczbowych (`DEC` / `BIN` / `OCT` / `HEX`).
@@ -57,6 +57,8 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 - Tryb tablicy **publicznej** lub **chronionej hasłem** ustalanym przez gospodarza.
 - Automatyczne dopasowanie wyglądu tablicy (koloru tła i siatki) u wszystkich uczestników do stylu gospodarza po dołączeniu do lobby.
 - Widoczne na żywo kursory innych uczestników wraz ze wskaźnikami poza ekranem, ułatwiającymi szybkie przeniesienie się w miejsce pracy innej osoby.
+- Tryb **Solo z automatycznym zapisem (IndexedDB):** wszystkie rysunki, kształty, teksty oraz dodane zdjęcia HD pozostają zapisane lokalnie po odświeżeniu strony.
+- Automatyczna dezaktywacja pustego lobby po **12 godzinach** braku aktywności uczestników.
 - Przycisk **Odśwież wszystko** dla gospodarza, pozwalający w razie potrzeby natychmiast zsynchronizować pełny stan tablicy wszystkim uczestnikom.
 
 ### 6. Historia zmian i eksport

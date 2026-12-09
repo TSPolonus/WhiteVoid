@@ -50,6 +50,7 @@ import {
   shapeToPolylines,
 } from './utils/eraserSplitter';
 import { BoardNetworkManager, generateRoomCode } from './utils/webrtc';
+import { loadSoloBoard, saveSoloBoard } from './utils/soloStorage';
 import { Toolbar } from './components/Toolbar';
 import { ShareModal } from './components/ShareModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -184,6 +185,9 @@ export const App: React.FC = () => {
 
   // Active tools
   const [currentTool, setCurrentTool] = useState<Tool>('pen');
+  const currentToolRef = useRef<Tool>(currentTool);
+  currentToolRef.current = currentTool;
+  const soloHydratedRef = useRef<boolean>(false);
   const [currentShape, setCurrentShape] = useState<ShapeType>('rectangle');
   const [autoShapeEnabled, setAutoShapeEnabled] = useState<boolean>(true);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState<boolean>(false);
@@ -874,10 +878,28 @@ export const App: React.FC = () => {
           if (status === 'disconnected') {
             showToastRef.current('❌ Rozłączono z lobby. Sprawdź połączenie internetowe.');
           } else if (status === 'host') {
+            try {
+              localStorage.setItem(`whitevoid_lobby_meta_${code.toUpperCase()}`, String(Date.now()));
+            } catch {}
             showToastRef.current('✅ Jesteś hostem lobby. Poczekaj na uczestników.');
           } else if (status === 'connected') {
+            try {
+              localStorage.setItem(`whitevoid_lobby_meta_${code.toUpperCase()}`, String(Date.now()));
+            } catch {}
             showToastRef.current('✅ Połączono z lobby!');
           }
+        },
+        onLobbyExpired: (reason) => {
+          try {
+            localStorage.removeItem(`whitevoid_lobby_meta_${code.toUpperCase()}`);
+          } catch {}
+          setIsInLobby(false);
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          setRemoteCursors(new Map());
+          setConnectedCount(1);
+          setConnectionStatus('disconnected');
+          setIsShareModalOpen(false);
+          showToastRef.current(`⏰ ${reason}`);
         },
       },
       () => ({
@@ -903,6 +925,79 @@ export const App: React.FC = () => {
       networkManagerRef.current?.disconnect();
     };
   }, [isInLobby, boardSettings.roomCode]);
+
+  // Solo mode persistence: wczytanie tablicy (w tym obrazków) po starcie z IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    if (isInLobby) {
+      soloHydratedRef.current = true;
+      return;
+    }
+    loadSoloBoard().then((saved) => {
+      if (cancelled) return;
+      if (saved) {
+        if (Array.isArray(saved.elements) && saved.elements.length > 0 && elementsRef.current.length === 0) {
+          elementsRef.current = saved.elements;
+          setElements(saved.elements);
+        }
+        if (saved.boardSettings) {
+          setBoardSettings((prev) => ({
+            ...prev,
+            backgroundColor: saved.boardSettings.backgroundColor ?? prev.backgroundColor,
+            gridType: saved.boardSettings.gridType ?? prev.gridType,
+            gridSize: saved.boardSettings.gridSize ?? prev.gridSize,
+          }));
+        }
+      }
+      soloHydratedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-zapis trybu Solo przy zmianach elementów lub tła/siatki
+  useEffect(() => {
+    if (isInLobby || !soloHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveSoloBoard({
+        elements: elementsRef.current,
+        boardSettings: {
+          backgroundColor: boardSettingsRef.current.backgroundColor,
+          gridType: boardSettingsRef.current.gridType,
+          gridSize: boardSettingsRef.current.gridSize,
+        },
+        savedAt: Date.now(),
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [elements, boardSettings.backgroundColor, boardSettings.gridType, boardSettings.gridSize, isInLobby]);
+
+  // Natychmiastowy zapis trybu Solo przed przeładowaniem lub ukryciem karty
+  useEffect(() => {
+    const flushSolo = () => {
+      if (isInLobby || !soloHydratedRef.current) return;
+      void saveSoloBoard({
+        elements: elementsRef.current,
+        boardSettings: {
+          backgroundColor: boardSettingsRef.current.backgroundColor,
+          gridType: boardSettingsRef.current.gridType,
+          gridSize: boardSettingsRef.current.gridSize,
+        },
+        savedAt: Date.now(),
+      });
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushSolo();
+    };
+    window.addEventListener('pagehide', flushSolo);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flushSolo);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [isInLobby]);
 
   // Keep connection alive when tablet switches between camera/gallery apps and browser
   useEffect(() => {
@@ -1061,7 +1156,7 @@ export const App: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const preventNativeTouch = (ev: TouchEvent) => {
-      if (ev.target === canvas) {
+      if (ev.target === canvas && currentToolRef.current !== 'text') {
         ev.preventDefault();
       }
     };
@@ -1506,9 +1601,11 @@ export const App: React.FC = () => {
 
   // Pointer Down Handler
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    try {
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    } catch (err) {}
+    if (currentTool !== 'text') {
+      try {
+        (e.target as HTMLElement).setPointerCapture(e.pointerId);
+      } catch (err) {}
+    }
 
     const { screenPos, worldPos } = getCanvasPoint(e);
     const now = Date.now();
@@ -1721,7 +1818,7 @@ export const App: React.FC = () => {
     }
 
     // 5. PALM REJECTION FOR DRAWING TOOLS:
-    if (boardSettings.palmRejection && e.pointerType === 'touch') {
+    if (boardSettings.palmRejection && e.pointerType === 'touch' && currentTool !== 'text') {
       touchPanStartRef.current = screenPos;
       touchPanPointerIdRef.current = e.pointerId;
       setDragStart(screenPos);
@@ -1778,8 +1875,18 @@ export const App: React.FC = () => {
       return;
     }
 
-    // 7.5 Text Tool (pisanie na klawiaturze)
+    // 7.5 Text Tool (pisanie na klawiaturze — synchroniczny focus wywołuje klawiaturę systemową na mobile)
     if (currentTool === 'text') {
+      const focusTextAreaSync = () => {
+        const ta = textAreaRef.current;
+        if (!ta) return;
+        try {
+          ta.focus({ preventScroll: true });
+        } catch {
+          ta.focus();
+        }
+      };
+
       const hitText = elementsRef.current
         .slice()
         .reverse()
@@ -1802,6 +1909,7 @@ export const App: React.FC = () => {
             italic: hitText.italic,
             rotation: hitText.rotation,
           });
+          focusTextAreaSync();
           return;
         }
         if (hadContent && !hitText) {
@@ -1822,6 +1930,7 @@ export const App: React.FC = () => {
           italic: hitText.italic,
           rotation: hitText.rotation,
         });
+        focusTextAreaSync();
       } else {
         setEditingText({
           id: null,
@@ -1835,6 +1944,7 @@ export const App: React.FC = () => {
           italic: toolSettings.text.italic,
           rotation: 0,
         });
+        focusTextAreaSync();
       }
       return;
     }
@@ -3257,15 +3367,27 @@ export const App: React.FC = () => {
       imageCacheRef.current.set(imgElement.id, hdCanvas as any);
 
       // 2. Dodaj element do tablicy lokalnie
-      pushToHistory([...elementsRef.current.filter((e) => e.id !== imgElement.id), imgElement]);
+      const nextWithImg = [...elementsRef.current.filter((e) => e.id !== imgElement.id), imgElement];
+      pushToHistory(nextWithImg);
       setSelectedElementIds([imgElement.id]);
       autoReturnToPenFromSelectRef.current = true;
       setCurrentTool('select');
 
-      // 3. Upewnij się, że połączenie WebRTC jest aktywne i natychmiast rozgłoś do lobby (jeśli w lobby)
+      // 3. Upewnij się, że połączenie WebRTC jest aktywne i natychmiast rozgłoś do lobby (jeśli w lobby),
+      // albo natychmiast utrwal w trybie Solo (IndexedDB), aby zdjęcie nie zniknęło po resecie strony
       if (isInLobby) {
         networkManagerRef.current?.ensureConnection(boardSettings.roomCode);
         networkManagerRef.current?.broadcast({ type: 'element_add', element: imgElement });
+      } else {
+        void saveSoloBoard({
+          elements: nextWithImg,
+          boardSettings: {
+            backgroundColor: boardSettingsRef.current.backgroundColor,
+            gridType: boardSettingsRef.current.gridType,
+            gridSize: boardSettingsRef.current.gridSize,
+          },
+          savedAt: Date.now(),
+        });
       }
 
       showToastRef.current('✅ Zdjęcie HD dodane!');
@@ -3282,11 +3404,23 @@ export const App: React.FC = () => {
       elementsRef.current = [];
       setElements([]);
       setSelectedElementIds([]);
-      networkManagerRef.current?.broadcast({
-        type: 'board_sync',
-        elements: [],
-        settings: boardSettings,
-      });
+      if (isInLobby) {
+        networkManagerRef.current?.broadcast({
+          type: 'board_sync',
+          elements: [],
+          settings: boardSettings,
+        });
+      } else {
+        void saveSoloBoard({
+          elements: [],
+          boardSettings: {
+            backgroundColor: boardSettingsRef.current.backgroundColor,
+            gridType: boardSettingsRef.current.gridType,
+            gridSize: boardSettingsRef.current.gridSize,
+          },
+          savedAt: Date.now(),
+        });
+      }
     }
   };
 
@@ -3460,6 +3594,11 @@ export const App: React.FC = () => {
         italic: hitText.italic,
         rotation: hitText.rotation,
       });
+      try {
+        textAreaRef.current?.focus({ preventScroll: true });
+      } catch {
+        textAreaRef.current?.focus();
+      }
     }
   };
 
@@ -3505,39 +3644,50 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* Inline Keyboard Text Editor Overlay */}
-      {editingText && (() => {
-        const screenPos = worldToScreen(editingText.x, editingText.y, transform);
-        const dims = measureTextDimensions(
-          editingText.value,
-          editingText.fontSize,
-          editingText.fontFamily,
-          editingText.bold,
-          editingText.italic
-        );
-        const scaledFontSize = editingText.fontSize * transform.scale;
+      {/* Always-mounted Inline Keyboard Text Editor Overlay (ensures mobile OS keyboard opens synchronously on tap) */}
+      {(() => {
+        const isEd = !!editingText;
+        const screenPos = editingText ? worldToScreen(editingText.x, editingText.y, transform) : { x: -9999, y: -9999 };
+        const dims = editingText
+          ? measureTextDimensions(
+              editingText.value,
+              editingText.fontSize,
+              editingText.fontFamily,
+              editingText.bold,
+              editingText.italic
+            )
+          : { width: 140, height: 36 };
+        const scaledFontSize = (editingText?.fontSize ?? 24) * transform.scale;
+        const effectiveFontSize = isTouchDevice ? Math.max(16, scaledFontSize) : scaledFontSize;
         const scaledWidth = Math.max(140, dims.width * transform.scale + 24);
-        const scaledHeight = Math.max(scaledFontSize * 1.45 + 10, dims.height * transform.scale + 6);
+        const scaledHeight = Math.max(effectiveFontSize * 1.45 + 10, dims.height * transform.scale + 6);
         return (
           <div
             style={{
               position: 'absolute',
-              left: screenPos.x,
-              top: screenPos.y,
+              left: isEd ? screenPos.x : -9999,
+              top: isEd ? screenPos.y : -9999,
               zIndex: 45,
-              transform: editingText.rotation ? `rotate(${editingText.rotation}deg)` : undefined,
+              opacity: isEd ? 1 : 0,
+              pointerEvents: isEd ? 'auto' : 'none',
+              transform: editingText?.rotation ? `rotate(${editingText.rotation}deg)` : undefined,
               transformOrigin: 'center center',
             }}
           >
             <textarea
               ref={textAreaRef}
-              value={editingText.value}
+              value={editingText?.value ?? ''}
+              tabIndex={isEd ? 0 : -1}
+              aria-hidden={!isEd}
+              inputMode="text"
+              autoComplete="off"
               placeholder="Wpisz tekst..."
               onChange={(e) => {
                 const val = e.target.value;
                 setEditingText((prev) => (prev ? { ...prev, value: val } : null));
               }}
               onKeyDown={(e) => {
+                if (!editingTextRef.current) return;
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   commitEditingText();
@@ -3560,35 +3710,37 @@ export const App: React.FC = () => {
                 resize: 'none',
                 overflow: 'hidden',
                 whiteSpace: 'pre',
-                color: editingText.color,
-                fontSize: `${scaledFontSize}px`,
+                color: editingText?.color ?? '#0f172a',
+                fontSize: `${effectiveFontSize}px`,
                 lineHeight: 1.35,
-                fontFamily: resolveTextFontStack(editingText.fontFamily),
-                fontWeight: editingText.bold ? 'bold' : 'normal',
-                fontStyle: editingText.italic ? 'italic' : 'normal',
+                fontFamily: resolveTextFontStack(editingText?.fontFamily ?? 'sans'),
+                fontWeight: editingText?.bold ? 'bold' : 'normal',
+                fontStyle: editingText?.italic ? 'italic' : 'normal',
                 boxSizing: 'border-box',
               }}
             />
-            <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-              <button
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={commitEditingText}
-                style={{
-                  background: '#0ea5e9',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: 8,
-                  padding: '3px 10px',
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-                }}
-                title="Zatwierdź tekst (Ctrl+Enter lub kliknij obok)"
-              >
-                Gotowe ✓
-              </button>
-            </div>
+            {isEd && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <button
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={commitEditingText}
+                  style={{
+                    background: '#0ea5e9',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 8,
+                    padding: '3px 10px',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+                  }}
+                  title="Zatwierdź tekst (Ctrl+Enter lub kliknij obok)"
+                >
+                  Gotowe ✓
+                </button>
+              </div>
+            )}
           </div>
         );
       })()}
