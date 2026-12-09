@@ -4,13 +4,17 @@ import { Lock, ArrowRight, ShieldAlert } from 'lucide-react';
 interface PasswordPromptModalProps {
   isOpen: boolean;
   errorMessage?: string;
+  isChecking?: boolean;
   onSubmit: (password: string) => void;
+  onCancel?: () => void;
 }
 
 export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
   isOpen,
   errorMessage,
+  isChecking = false,
   onSubmit,
+  onCancel,
 }) => {
   const [password, setPassword] = useState('');
 
@@ -18,7 +22,7 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (password.trim()) {
+    if (password.trim() && !isChecking) {
       onSubmit(password.trim());
     }
   };
@@ -106,21 +110,41 @@ export const PasswordPromptModal: React.FC<PasswordPromptModalProps> = ({
 
           <button
             type="submit"
+            disabled={!password.trim() || isChecking}
             className="glass-btn"
             style={{
               width: '100%',
               padding: '12px',
               borderRadius: 12,
-              background: '#0284c7',
-              color: 'white',
+              background: !password.trim() || isChecking ? '#334155' : '#0284c7',
+              color: !password.trim() || isChecking ? '#94a3b8' : 'white',
               fontSize: 15,
               fontWeight: 600,
               gap: 8,
             }}
           >
-            <span>Odblokuj tablicę</span>
-            <ArrowRight size={18} />
+            <span>{isChecking ? 'Sprawdzanie hasła...' : 'Odblokuj tablicę'}</span>
+            {!isChecking && <ArrowRight size={18} />}
           </button>
+
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              style={{
+                width: '100%',
+                marginTop: 10,
+                padding: '8px',
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
+            >
+              Wróć do trybu Solo
+            </button>
+          )}
         </form>
       </div>
     </div>

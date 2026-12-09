@@ -54,13 +54,13 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 - Dla okręgów: precyzyjna zmiana promienia (w pikselach) bezpośrednio w pływającym pasku narzędzi lub uchwytem na płótnie.
 
 ### 5. Współpraca na żywo (Lobby)
-- Tworzenie nowego pokoju lub dołączanie za pomocą krótkiego kodu albo linku zaproszenia.
-- Tryb tablicy **publicznej** lub **chronionej hasłem** ustalanym przez gospodarza.
+- Tworzenie nowego pokoju (wymagające wcześniejszego podania **nicku hosta**, zapisywanego na stałe na urządzeniu) lub dołączanie przez innych uczestników za pomocą krótkiego kodu albo linku zaproszenia.
+- **Uprawnienia wyłącznie dla Hosta:** zmiana ustawień dostępu (pokój publiczny / hasło) oraz wyglądu tablicy (kolor tła, siatka) należy wyłącznie do twórcy lobby; uczestnicy widzą w oknie lobby tylko kod/link zaproszenia, liczbę osób oraz przycisk **Synchronizuj**.
 - Automatyczne dopasowanie wyglądu tablicy (koloru tła i siatki) u wszystkich uczestników do stylu gospodarza po dołączeniu do lobby.
 - Widoczne na żywo kursory innych uczestników wraz ze wskaźnikami poza ekranem, ułatwiającymi szybkie przeniesienie się w miejsce pracy innej osoby.
 - Tryb **Solo z automatycznym zapisem (IndexedDB):** wszystkie rysunki, kształty, teksty oraz dodane zdjęcia HD pozostają zapisane lokalnie po odświeżeniu strony.
 - Automatyczna dezaktywacja pustego lobby po **12 godzinach** braku aktywności uczestników.
-- Przycisk **Odśwież wszystko** dla gospodarza, pozwalający w razie potrzeby natychmiast zsynchronizować pełny stan tablicy wszystkim uczestnikom.
+- Przycisk **Odśwież wszystko** dla gospodarza oraz przycisk **Synchronizuj** dla uczestników, pozwalające natychmiast pobrać aktualny stan tablicy w razie brakujących linii lub zdjęć.
 
 ### 6. Historia zmian i eksport
 - Pełne **Cofnij (`Ctrl+Z`)** i **Ponów (`Ctrl+Y`)** obejmujące rysowanie, przekształcanie, zmianę kolorów, gumkowanie (w tym dzielenie obiektów), wstawianie obrazów i czyszczenie tablicy.

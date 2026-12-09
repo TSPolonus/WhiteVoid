@@ -40,10 +40,11 @@ export interface NetworkCallbacks {
   onPasswordError: (msg: string) => void;
   onConnectionStatusChange: (status: 'disconnected' | 'connecting' | 'connected' | 'host') => void;
   onForceRefreshImages?: () => void;
-  onForceRefreshAll?: (elements: CanvasElement[], settings: BoardSettings) => void;
+  onForceRefreshAll?: (elements: CanvasElement[], settings: BoardSettings, isRequested?: boolean) => void;
   onBoardSettingsUpdate?: (settings: Partial<BoardSettings>) => void;
   onNetworkError?: () => void;
   onLobbyExpired?: (reason: string) => void;
+  onLobbyNotFound?: (roomCode: string) => void;
 }
 
 interface WireEnvelope {
@@ -65,6 +66,7 @@ export class BoardNetworkManager {
   private client: MqttClient | null = null;
   private currentBrokerIndex: number = 0;
   private isHost: boolean = false;
+  private isCreator: boolean = false;
   private myUserId: string = '';
   private myUserName: string = 'Użytkownik';
   private callbacks: NetworkCallbacks;
@@ -78,9 +80,13 @@ export class BoardNetworkManager {
   private passwordAttempt?: string;
   private hasReceivedJoinAck: boolean = false;
   private hasConnectedOnce: boolean = false;
+  private hasEverJoined: boolean = false;
   private lastActivityTime: number = Date.now();
   private lastMetaPublishTime: number = 0;
   private expiryCheckTimer: number | null = null;
+  private joinRetryTimer: number | null = null;
+  private brokerFallbackTimer: number | null = null;
+  private passwordCheckTimer: number | null = null;
   private isDeactivated: boolean = false;
 
   constructor(
@@ -100,14 +106,57 @@ export class BoardNetworkManager {
     return this.isHost;
   }
 
-  public connect(roomCode: string, passwordAttempt?: string) {
+  public setUserName(name: string) {
+    this.myUserName = name.trim() || 'Użytkownik';
+  }
+
+  public requestSync() {
+    this.broadcast({ type: 'request_sync', requesterId: this.myUserId });
+  }
+
+  public isActiveForRoom(roomCode: string): boolean {
+    const clean = (roomCode || '').toUpperCase().trim();
+    return Boolean(
+      this.client &&
+        this.client.connected &&
+        this.roomCode === clean &&
+        !this.isDeactivated
+    );
+  }
+
+  public submitPassword(password: string) {
+    this.passwordAttempt = password;
+    if (this.client && this.client.connected && this.roomCode) {
+      const cleanCode = this.roomCode.replace(/[^A-Z0-9]/g, '');
+      const broadcastTopic = `infdraw/v4/${cleanCode}/broadcast`;
+      if (this.passwordCheckTimer) clearTimeout(this.passwordCheckTimer);
+      this.publishToTopic(broadcastTopic, {
+        type: 'join',
+        userId: this.myUserId,
+        userName: this.myUserName,
+        password,
+      });
+      this.passwordCheckTimer = window.setTimeout(() => {
+        if (!this.hasEverJoined && !this.isDeactivated) {
+          this.callbacks.onPasswordError('Brak odpowiedzi od hosta. Spróbuj ponownie.');
+        }
+      }, 4500);
+    } else if (this.roomCode) {
+      this.connect(this.roomCode, password, false);
+    }
+  }
+
+  public connect(roomCode: string, passwordAttempt?: string, isCreator: boolean = false) {
     this.roomCode = roomCode.toUpperCase().trim();
     this.passwordAttempt = passwordAttempt;
+    this.isCreator = isCreator;
+    this.isHost = isCreator;
     this.hasConnectedOnce = false;
+    this.hasEverJoined = isCreator;
     this.isDeactivated = false;
     this.lastActivityTime = Date.now();
     this.lastMetaPublishTime = 0;
-    this.disconnect();
+    this.disconnect(true);
     this.callbacks.onConnectionStatusChange('connecting');
 
     const cleanCode = this.roomCode.replace(/[^A-Z0-9]/g, '');
@@ -124,18 +173,39 @@ export class BoardNetworkManager {
       const client = mqtt.connect(brokerUrl, {
         clientId: `inf4_${cleanCode}_${this.myUserId}_${Math.random().toString(36).substring(2, 6)}`,
         clean: true,
-        connectTimeout: 8000,
+        connectTimeout: 4500,
         reconnectPeriod: 2500,
         keepalive: 30,
       });
 
       this.client = client;
 
+      if (this.brokerFallbackTimer) clearTimeout(this.brokerFallbackTimer);
+      this.brokerFallbackTimer = window.setTimeout(() => {
+        if (this.client === client && !client.connected && !this.isDeactivated) {
+          if (brokerIdx < brokers.length - 1 && this.currentBrokerIndex === brokerIdx) {
+            const nextIdx = brokerIdx + 1;
+            this.currentBrokerIndex = nextIdx;
+            try {
+              client.end(true);
+            } catch (e) {}
+            this.initMqttConnection(cleanCode, nextIdx);
+          } else {
+            this.disconnect(false);
+            this.callbacks.onNetworkError?.();
+          }
+        }
+      }, 4500);
+
       const broadcastTopic = `infdraw/v4/${cleanCode}/broadcast`;
       const directTopic = `infdraw/v4/${cleanCode}/direct/${this.myUserId}`;
       const metaTopic = `infdraw/v4/${cleanCode}/meta`;
 
       client.on('connect', () => {
+        if (this.brokerFallbackTimer) {
+          clearTimeout(this.brokerFallbackTimer);
+          this.brokerFallbackTimer = null;
+        }
         // Subskrybuj kanał wspólny pokoju, wiadomości bezpośrednie oraz metadane aktywności z QoS 1
         client.subscribe([broadcastTopic, directTopic, metaTopic], { qos: 1 }, (err) => {
           if (err) {
@@ -143,29 +213,55 @@ export class BoardNetworkManager {
             return;
           }
 
-          const shouldRequestJoin = !this.hasConnectedOnce || (!this.hasReceivedJoinAck && !this.isHost);
-          this.hasConnectedOnce = true;
+          if (this.isCreator) {
+            this.isHost = true;
+            this.hasReceivedJoinAck = true;
+            this.hasEverJoined = true;
+            this.hasConnectedOnce = true;
+            this.callbacks.onConnectionStatusChange('host');
+            this.publishRoomMeta(true, true);
+          } else {
+            const shouldRequestJoin = !this.hasConnectedOnce || (!this.hasReceivedJoinAck && !this.isHost);
+            this.hasConnectedOnce = true;
 
-          if (shouldRequestJoin) {
-            // Wyślij powitanie i zgłoszenie chęci dołączenia (Join request)
-            this.publishToTopic(broadcastTopic, {
-              type: 'join',
-              userId: this.myUserId,
-              userName: this.myUserName,
-              password: this.passwordAttempt,
-            });
+            if (shouldRequestJoin) {
+              // Wyślij powitanie i zgłoszenie chęci dołączenia (Join request)
+              this.publishToTopic(broadcastTopic, {
+                type: 'join',
+                userId: this.myUserId,
+                userName: this.myUserName,
+                password: this.passwordAttempt,
+              });
 
-            // Jeśli w ciągu 2.2s nikt nie odpowie (brak istniejących uczestników), stajemy się Hostem
-            if (this.joinAckTimer) clearTimeout(this.joinAckTimer);
-            this.joinAckTimer = window.setTimeout(() => {
-              if (!this.hasReceivedJoinAck && !this.isDeactivated) {
-                this.isHost = true;
-                this.callbacks.onConnectionStatusChange('host');
-                this.publishRoomMeta(true, true);
+              if (!this.hasEverJoined) {
+                if (this.joinRetryTimer) clearTimeout(this.joinRetryTimer);
+                this.joinRetryTimer = window.setTimeout(() => {
+                  if (!this.hasReceivedJoinAck && !this.isDeactivated && this.client?.connected) {
+                    this.publishToTopic(broadcastTopic, {
+                      type: 'join',
+                      userId: this.myUserId,
+                      userName: this.myUserName,
+                      password: this.passwordAttempt,
+                    });
+                  }
+                }, 1100);
+
+                // Jeśli brak jakiejkolwiek odpowiedzi z pokoju po 3.0s -> lobby nie istnieje
+                if (this.joinAckTimer) clearTimeout(this.joinAckTimer);
+                this.joinAckTimer = window.setTimeout(() => {
+                  if (
+                    !this.hasReceivedJoinAck &&
+                    !this.hasEverJoined &&
+                    this.knownPeers.size === 0 &&
+                    !this.isDeactivated
+                  ) {
+                    const failedCode = this.roomCode;
+                    this.disconnect(true);
+                    this.callbacks.onLobbyNotFound?.(failedCode);
+                  }
+                }, 3000);
               }
-            }, 2200);
-          } else if (this.isHost && !this.isDeactivated) {
-            this.publishRoomMeta(true);
+            }
           }
 
           this.startHeartbeat();
@@ -308,12 +404,6 @@ export class BoardNetworkManager {
         this.lastActivityTime = now;
       }
 
-      // Jeśli wszyscy opuścili pokój, przejmij rolę Hosta
-      if (this.knownPeers.size === 0 && !this.isHost) {
-        this.isHost = true;
-        this.callbacks.onConnectionStatusChange('host');
-      }
-
       if (
         this.knownPeers.size === 0 &&
         !this.isDeactivated &&
@@ -364,12 +454,26 @@ export class BoardNetworkManager {
           }
         }
 
-        // Pomyślna autoryzacja: odeślij stan tablicy
-        this.publishToTopic(directTargetTopic, {
-          type: 'join_ack',
-          success: true,
-          board: { elements, settings },
-        });
+        // Pomyślna autoryzacja: odeślij potwierdzenie natychmiast (osobno od dużych obrazów dla szybkiego wejścia)
+        const hasHeavyBoard =
+          elements.length > 40 || elements.some((el) => el.type === 'image');
+        if (hasHeavyBoard) {
+          this.publishToTopic(directTargetTopic, {
+            type: 'join_ack',
+            success: true,
+          });
+          this.publishToTopic(directTargetTopic, {
+            type: 'board_sync',
+            elements,
+            settings,
+          });
+        } else {
+          this.publishToTopic(directTargetTopic, {
+            type: 'join_ack',
+            success: true,
+            board: { elements, settings },
+          });
+        }
       }
       return;
     }
@@ -381,6 +485,14 @@ export class BoardNetworkManager {
           clearTimeout(this.joinAckTimer);
           this.joinAckTimer = null;
         }
+        if (this.joinRetryTimer) {
+          clearTimeout(this.joinRetryTimer);
+          this.joinRetryTimer = null;
+        }
+        if (this.passwordCheckTimer) {
+          clearTimeout(this.passwordCheckTimer);
+          this.passwordCheckTimer = null;
+        }
 
         if (!msg.success) {
           if (msg.error === 'PASSWORD_REQUIRED') {
@@ -391,6 +503,7 @@ export class BoardNetworkManager {
           return;
         }
 
+        this.hasEverJoined = true;
         this.isHost = false;
         this.callbacks.onConnectionStatusChange('connected');
 
@@ -438,8 +551,24 @@ export class BoardNetworkManager {
         break;
 
       case 'force_refresh_all':
-        this.callbacks.onForceRefreshAll?.(msg.elements, msg.settings);
+        this.callbacks.onForceRefreshAll?.(msg.elements, msg.settings, msg.isRequested);
         break;
+
+      case 'request_sync': {
+        const activePeers = Array.from(this.knownPeers.keys());
+        const allIds = [this.myUserId, ...activePeers].sort();
+        if (this.isHost || allIds[0] === this.myUserId) {
+          const { settings, elements } = this.currentBoardProvider();
+          const directTargetTopic = `infdraw/v4/${cleanCode}/direct/${msg.requesterId}`;
+          this.publishToTopic(directTargetTopic, {
+            type: 'force_refresh_all',
+            elements,
+            settings,
+            isRequested: true,
+          });
+        }
+        break;
+      }
 
       case 'ping':
       case 'pong':
@@ -458,6 +587,7 @@ export class BoardNetworkManager {
       msg.type === 'element_delete' ||
       msg.type === 'board_sync' ||
       msg.type === 'force_refresh_all' ||
+      msg.type === 'request_sync' ||
       msg.type === 'board_settings_update' ||
       msg.type === 'join' ||
       msg.type === 'join_ack';
@@ -515,7 +645,7 @@ export class BoardNetworkManager {
   public ensureConnection(roomCode: string) {
     const cleanCode = (roomCode || this.roomCode).replace(/[^A-Z0-9]/g, '');
     if (!this.client) {
-      this.connect(cleanCode, this.passwordAttempt);
+      this.connect(cleanCode, this.passwordAttempt, this.isCreator);
       return;
     }
     if (this.client.disconnected) {
@@ -528,7 +658,7 @@ export class BoardNetworkManager {
     return this.knownPeers.size + 1;
   }
 
-  public disconnect() {
+  public disconnect(silent: boolean = false) {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -540,6 +670,18 @@ export class BoardNetworkManager {
     if (this.joinAckTimer) {
       clearTimeout(this.joinAckTimer);
       this.joinAckTimer = null;
+    }
+    if (this.joinRetryTimer) {
+      clearTimeout(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
+    if (this.brokerFallbackTimer) {
+      clearTimeout(this.brokerFallbackTimer);
+      this.brokerFallbackTimer = null;
+    }
+    if (this.passwordCheckTimer) {
+      clearTimeout(this.passwordCheckTimer);
+      this.passwordCheckTimer = null;
     }
     if (this.expiryCheckTimer) {
       clearTimeout(this.expiryCheckTimer);
@@ -556,6 +698,8 @@ export class BoardNetworkManager {
       this.client = null;
     }
 
-    this.callbacks.onConnectionStatusChange('disconnected');
+    if (!silent) {
+      this.callbacks.onConnectionStatusChange('disconnected');
+    }
   }
 }

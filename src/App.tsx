@@ -67,6 +67,46 @@ function detectTouchDevice(): boolean {
   return coarsePointer || mobileUA || touchOnly;
 }
 
+const USER_NICK_STORAGE_KEY = 'whitevoid_user_nick';
+const HOSTED_ROOMS_STORAGE_KEY = 'whitevoid_hosted_rooms';
+
+function loadSavedNick(): string {
+  try {
+    return (localStorage.getItem(USER_NICK_STORAGE_KEY) || '').trim().slice(0, 24);
+  } catch {
+    return '';
+  }
+}
+
+function getHostedRooms(): string[] {
+  try {
+    const raw = localStorage.getItem(HOSTED_ROOMS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function isRoomHostedByMe(code: string): boolean {
+  const clean = (code || '').toUpperCase().trim();
+  if (!clean) return false;
+  return getHostedRooms().includes(clean);
+}
+
+function markRoomAsHosted(code: string): void {
+  const clean = (code || '').toUpperCase().trim();
+  if (!clean) return;
+  try {
+    const prev = getHostedRooms().filter((c) => c !== clean);
+    const next = [clean, ...prev].slice(0, 30);
+    localStorage.setItem(HOSTED_ROOMS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 function expandSelectionWithGroups(ids: string[], allElements: CanvasElement[]): string[] {
   if (ids.length === 0) return [];
   const idSet = new Set(ids);
@@ -139,6 +179,25 @@ function rotateElementAroundCenter(
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isTouchDevice] = useState<boolean>(() => detectTouchDevice());
+  const [userNick, setUserNick] = useState<string>(() => loadSavedNick());
+  const userNickRef = useRef<string>(userNick);
+  userNickRef.current = userNick;
+
+  const handleSaveUserNick = useCallback((rawNick: string) => {
+    const cleaned = rawNick.trim().slice(0, 24);
+    try {
+      if (cleaned) {
+        localStorage.setItem(USER_NICK_STORAGE_KEY, cleaned);
+      } else {
+        localStorage.removeItem(USER_NICK_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    userNickRef.current = cleaned;
+    setUserNick(cleaned);
+    networkManagerRef.current?.setUserName(cleaned || 'Użytkownik');
+  }, []);
 
   // Lobby active state (true only if URL has #room=... or user joined/created a lobby)
   const [isInLobby, setIsInLobby] = useState<boolean>(() => {
@@ -319,6 +378,12 @@ export const App: React.FC = () => {
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [passwordErrorMessage, setPasswordErrorMessage] = useState<string>('');
+  const [isCheckingPassword, setIsCheckingPassword] = useState<boolean>(false);
+  const [isJoiningLobby, setIsJoiningLobby] = useState<boolean>(false);
+  const [joinErrorMessage, setJoinErrorMessage] = useState<string>('');
+  const isShareModalOpenRef = useRef<boolean>(isShareModalOpen);
+  isShareModalOpenRef.current = isShareModalOpen;
+  const pendingJoinCodeRef = useRef<string | null>(null);
 
   // Image cache
   const imageCacheRef = useRef<Map<string, HTMLImageElement | HTMLCanvasElement>>(new Map());
@@ -739,9 +804,12 @@ export const App: React.FC = () => {
   }, []);
 
   // Setup Lobby Networking
-  const initNetworking = useCallback((code: string, password?: string) => {
+  const initNetworking = useCallback((code: string, password?: string, forceCreator?: boolean) => {
+    const cleanCode = code.toUpperCase().trim();
+    pendingJoinCodeRef.current = cleanCode;
+
     if (networkManagerRef.current) {
-      networkManagerRef.current.disconnect();
+      networkManagerRef.current.disconnect(true);
     }
 
     const netManager = new BoardNetworkManager(
@@ -802,10 +870,13 @@ export const App: React.FC = () => {
             setBoardSettings((prev) => ({
               ...prev,
               ...syncSettings,
+              id: cleanCode,
+              roomCode: cleanCode,
               palmRejection: prev.palmRejection,
             }));
           }
           setIsPasswordModalOpen(false);
+          setIsShareModalOpen(false);
 
           // Jeśli klient ma lokalnie świeży element (np. obraz), którego host nie miał, doślij go
           for (const missing of localRecent) {
@@ -817,7 +888,7 @@ export const App: React.FC = () => {
           clearPixelCache();
           showToastRef.current('🔄 Host odświeżył całą tablicę.');
         },
-        onForceRefreshAll: (syncElements, syncSettings) => {
+        onForceRefreshAll: (syncElements, syncSettings, isRequested) => {
           imageCacheRef.current.clear();
           clearPixelCache();
           elementsRef.current = syncElements;
@@ -826,10 +897,16 @@ export const App: React.FC = () => {
             setBoardSettings((prev) => ({
               ...prev,
               ...syncSettings,
+              id: cleanCode,
+              roomCode: cleanCode,
               palmRejection: prev.palmRejection,
             }));
           }
-          showToastRef.current('🔄 Host zsynchronizował i odświeżył całą tablicę u wszystkich.');
+          showToastRef.current(
+            isRequested
+              ? '✅ Zsynchronizowano tablicę z lobby!'
+              : '🔄 Host zsynchronizował i odświeżył całą tablicę u wszystkich.'
+          );
         },
         onBoardSettingsUpdate: (partial) => {
           setBoardSettings((prev) => ({
@@ -865,34 +942,81 @@ export const App: React.FC = () => {
           showToastRef.current('⚠️ Uczestnik rozłączył się z lobby.');
         },
         onPasswordRequired: () => {
-          setIsPasswordModalOpen(true);
-          setPasswordErrorMessage('');
+          setIsJoiningLobby(false);
+          setIsCheckingPassword(false);
+          if (isShareModalOpenRef.current) {
+            setJoinErrorMessage('To lobby jest prywatne — wpisz hasło poniżej i kliknij Dołącz.');
+          } else {
+            setIsPasswordModalOpen(true);
+            setPasswordErrorMessage('');
+          }
         },
         onPasswordError: (msg) => {
-          setIsPasswordModalOpen(true);
-          setPasswordErrorMessage(msg);
+          setIsJoiningLobby(false);
+          setIsCheckingPassword(false);
+          if (isShareModalOpenRef.current) {
+            setJoinErrorMessage(msg);
+          } else {
+            setIsPasswordModalOpen(true);
+            setPasswordErrorMessage(msg);
+          }
+        },
+        onLobbyNotFound: (missingCode) => {
+          setIsJoiningLobby(false);
+          setIsCheckingPassword(false);
+          setIsPasswordModalOpen(false);
+          setIsInLobby(false);
+          setConnectionStatus('disconnected');
+          setConnectedCount(1);
+          setRemoteCursors(new Map());
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          setJoinErrorMessage(`Lobby o kodzie ${missingCode} nie istnieje lub zostało zamknięte.`);
+          setIsShareModalOpen(true);
+          showToastRef.current(`❌ Lobby o kodzie ${missingCode} nie istnieje!`);
+        },
+        onNetworkError: () => {
+          setIsJoiningLobby(false);
+          setIsCheckingPassword(false);
+          setJoinErrorMessage('Nie udało się połączyć z serwerem. Sprawdź internet i spróbuj ponownie.');
+          showToastRef.current('❌ Błąd połączenia z serwerem.');
         },
         onConnectionStatusChange: (status) => {
           setConnectionStatus(status);
           setConnectedCount(netManager.getConnectedCount());
           if (status === 'disconnected') {
+            setIsJoiningLobby(false);
+            setIsCheckingPassword(false);
             showToastRef.current('❌ Rozłączono z lobby. Sprawdź połączenie internetowe.');
           } else if (status === 'host') {
+            setIsJoiningLobby(false);
+            setIsCheckingPassword(false);
+            setJoinErrorMessage('');
             try {
-              localStorage.setItem(`whitevoid_lobby_meta_${code.toUpperCase()}`, String(Date.now()));
+              localStorage.setItem(`whitevoid_lobby_meta_${cleanCode}`, String(Date.now()));
             } catch {}
             showToastRef.current('✅ Jesteś hostem lobby. Poczekaj na uczestników.');
           } else if (status === 'connected') {
+            setIsJoiningLobby(false);
+            setIsCheckingPassword(false);
+            setJoinErrorMessage('');
+            setPasswordErrorMessage('');
+            setIsPasswordModalOpen(false);
+            setIsShareModalOpen(false);
+            window.location.hash = `room=${cleanCode}`;
+            setBoardSettings((prev) => ({ ...prev, id: cleanCode, roomCode: cleanCode }));
+            setIsInLobby(true);
             try {
-              localStorage.setItem(`whitevoid_lobby_meta_${code.toUpperCase()}`, String(Date.now()));
+              localStorage.setItem(`whitevoid_lobby_meta_${cleanCode}`, String(Date.now()));
             } catch {}
             showToastRef.current('✅ Połączono z lobby!');
           }
         },
         onLobbyExpired: (reason) => {
           try {
-            localStorage.removeItem(`whitevoid_lobby_meta_${code.toUpperCase()}`);
+            localStorage.removeItem(`whitevoid_lobby_meta_${cleanCode}`);
           } catch {}
+          setIsJoiningLobby(false);
+          setIsCheckingPassword(false);
           setIsInLobby(false);
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
           setRemoteCursors(new Map());
@@ -908,23 +1032,25 @@ export const App: React.FC = () => {
       })
     );
 
+    const isCreator =
+      forceCreator !== undefined
+        ? forceCreator
+        : isRoomHostedByMe(cleanCode) && userNickRef.current.trim().length >= 2;
+    netManager.setUserName(userNickRef.current.trim() || 'Użytkownik');
     networkManagerRef.current = netManager;
-    netManager.connect(code, password);
+    netManager.connect(cleanCode, password, isCreator);
   }, []);
 
   useEffect(() => {
-    if (isInLobby) {
-      initNetworking(boardSettings.roomCode);
-    } else {
-      networkManagerRef.current?.disconnect();
-      setConnectionStatus('disconnected');
-      setConnectedCount(1);
-      setRemoteCursors(new Map());
+    const initialHash = window.location.hash.replace('#room=', '').toUpperCase().trim();
+    if (initialHash.length >= 3) {
+      initNetworking(initialHash);
     }
     return () => {
-      networkManagerRef.current?.disconnect();
+      networkManagerRef.current?.disconnect(true);
     };
-  }, [isInLobby, boardSettings.roomCode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Solo mode persistence: wczytanie tablicy (w tym obrazków) po starcie z IndexedDB
   useEffect(() => {
@@ -1023,23 +1149,34 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Join Room by Code (bezpieczne przejście bez podwójnego montowania)
-  const handleJoinRoomByCode = (newCode: string) => {
-    const clean = newCode.toUpperCase().trim();
-    window.location.hash = `room=${clean}`;
-    if (isInLobby && clean === boardSettings.roomCode) {
-      initNetworking(clean);
-    } else {
-      setBoardSettings((prev) => ({ ...prev, id: clean, roomCode: clean }));
-      setIsInLobby(true);
+  // Join Room by Code (weryfikuje istnienie lobby i obsługuje hasło bez ponownego łączenia)
+  const handleJoinRoomByCode = (newCode: string, password?: string) => {
+    const clean = newCode.toUpperCase().trim().replace(/[^A-Z0-9]/g, '');
+    if (clean.length < 3) {
+      setJoinErrorMessage('Wpisz poprawny kod pokoju.');
+      return;
     }
-    setIsShareModalOpen(false);
+    const cleanPw = password?.trim() || undefined;
+    setJoinErrorMessage('');
+    setIsJoiningLobby(true);
+
+    if (networkManagerRef.current?.isActiveForRoom(clean)) {
+      networkManagerRef.current.submitPassword(cleanPw || '');
+      return;
+    }
+
+    initNetworking(clean, cleanPw, false);
   };
 
   // Leave Lobby / Switch to Solo
   const handleLeaveLobby = () => {
-    networkManagerRef.current?.disconnect();
+    networkManagerRef.current?.disconnect(true);
     setIsInLobby(false);
+    setIsJoiningLobby(false);
+    setIsCheckingPassword(false);
+    setIsPasswordModalOpen(false);
+    setJoinErrorMessage('');
+    setPasswordErrorMessage('');
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
     setRemoteCursors(new Map());
     setConnectedCount(1);
@@ -1048,12 +1185,29 @@ export const App: React.FC = () => {
     showToastRef.current('🏠 Przełączono w tryb Solo');
   };
 
-  // Create New Lobby
-  const handleCreateNewLobby = () => {
+  // Create New Lobby (wymaga zapisanego nicku hosta)
+  const handleCreateNewLobby = (nickOverride?: string) => {
+    const effectiveNick = (nickOverride !== undefined ? nickOverride : userNickRef.current).trim().slice(0, 24);
+    if (effectiveNick.length < 2) {
+      showToastRef.current('⚠️ Utwórz najpierw swój nick (min. 2 znaki), aby zostać hostem lobby.');
+      setIsShareModalOpen(true);
+      return;
+    }
+    handleSaveUserNick(effectiveNick);
     const newCode = generateRoomCode();
+    markRoomAsHosted(newCode);
+    setJoinErrorMessage('');
+    setIsJoiningLobby(false);
     window.location.hash = `room=${newCode}`;
-    setBoardSettings((prev) => ({ ...prev, id: newCode, roomCode: newCode }));
+    setBoardSettings((prev) => ({
+      ...prev,
+      id: newCode,
+      roomCode: newCode,
+      isPasswordProtected: false,
+      passwordHash: undefined,
+    }));
     setIsInLobby(true);
+    initNetworking(newCode, undefined, true);
   };
 
   // Keyboard shortcuts
@@ -1977,7 +2131,7 @@ export const App: React.FC = () => {
         type: 'cursor_move',
         cursor: {
           userId: networkManagerRef.current?.getUserId() || 'me',
-          userName: 'Użytkownik',
+          userName: userNickRef.current.trim() || 'Użytkownik',
           color: toolSettings.pen.color,
           x: Math.round(worldPos.x),
           y: Math.round(worldPos.y),
@@ -2026,7 +2180,7 @@ export const App: React.FC = () => {
         type: 'cursor_move',
         cursor: {
           userId: networkManagerRef.current?.getUserId() || 'me',
-          userName: 'Użytkownik',
+          userName: userNickRef.current.trim() || 'Użytkownik',
           color: toolSettings.pen.color,
           x: Math.round(worldPos.x),
           y: Math.round(worldPos.y),
@@ -2893,7 +3047,7 @@ export const App: React.FC = () => {
         type: 'cursor_move',
         cursor: {
           userId: networkManagerRef.current?.getUserId() || 'me',
-          userName: 'Użytkownik',
+          userName: userNickRef.current.trim() || 'Użytkownik',
           color: toolSettings.pen.color,
           x: Math.round(worldPos.x),
           y: Math.round(worldPos.y),
@@ -3021,6 +3175,15 @@ export const App: React.FC = () => {
       });
     }
     showToastRef.current('🔄 Wymuszono pełne odświeżenie i zsynchronizowanie tablicy u wszystkich!');
+  };
+
+  // Opcja dla uczestnika: Pobierz aktualny stan tablicy z lobby jeśli czegoś nie widać
+  const handleGuestRequestSync = () => {
+    imageCacheRef.current.clear();
+    clearPixelCache();
+    networkManagerRef.current?.ensureConnection(boardSettingsRef.current.roomCode);
+    networkManagerRef.current?.requestSync();
+    showToastRef.current('🔄 Pobieranie aktualnego stanu tablicy z lobby...');
   };
 
   // Transformation actions on all selected elements
@@ -3503,7 +3666,14 @@ export const App: React.FC = () => {
   };
 
   const handlePasswordSubmit = (password: string) => {
-    networkManagerRef.current?.connect(boardSettings.roomCode, password);
+    const targetCode = pendingJoinCodeRef.current || boardSettingsRef.current.roomCode;
+    setIsCheckingPassword(true);
+    setPasswordErrorMessage('');
+    if (networkManagerRef.current?.isActiveForRoom(targetCode)) {
+      networkManagerRef.current.submitPassword(password);
+    } else {
+      initNetworking(targetCode, password, false);
+    }
   };
 
   const handlePlotGraphOnBoard = (payload: BoardPlotPayload) => {
@@ -3873,6 +4043,7 @@ export const App: React.FC = () => {
             isInLobby={isInLobby}
             isHost={isInLobby && connectionStatus === 'host'}
             onHostForceRefresh={handleHostForceRefresh}
+            onGuestRequestSync={handleGuestRequestSync}
             onImageUpload={handleImageUpload}
             onClearCanvas={handleClearCanvas}
             onOpenShareModal={() => setIsShareModalOpen(true)}
@@ -3920,6 +4091,7 @@ export const App: React.FC = () => {
         onClose={() => setIsShareModalOpen(false)}
         boardSettings={boardSettings}
         onUpdateSettings={(newSettings) => {
+          if (isInLobby && connectionStatus !== 'host') return;
           setBoardSettings((prev) => ({ ...prev, ...newSettings }));
           if (isInLobby) {
             networkManagerRef.current?.broadcast({
@@ -3931,18 +4103,32 @@ export const App: React.FC = () => {
         isInLobby={isInLobby}
         connectedCount={connectedCount}
         connectionStatus={connectionStatus}
+        userNick={userNick}
+        onSaveUserNick={handleSaveUserNick}
         onJoinRoomByCode={handleJoinRoomByCode}
+        isJoiningLobby={isJoiningLobby}
+        joinErrorMessage={joinErrorMessage}
+        onClearJoinError={() => setJoinErrorMessage('')}
         onReconnect={() => initNetworking(boardSettings.roomCode)}
         onLeaveLobby={handleLeaveLobby}
         onCreateNewLobby={handleCreateNewLobby}
         onHostForceRefresh={handleHostForceRefresh}
+        onGuestRequestSync={handleGuestRequestSync}
       />
 
       <SettingsModal
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         boardSettings={boardSettings}
+        isInLobby={isInLobby}
+        isHost={isInLobby && connectionStatus === 'host'}
         onUpdateSettings={(newSettings) => {
+          if (isInLobby && connectionStatus !== 'host') {
+            if (newSettings.palmRejection !== undefined) {
+              setBoardSettings((prev) => ({ ...prev, palmRejection: newSettings.palmRejection! }));
+            }
+            return;
+          }
           setBoardSettings((prev) => ({ ...prev, ...newSettings }));
           if (isInLobby) {
             const sharedUpdate: Partial<BoardSettings> = {};
@@ -3973,7 +4159,9 @@ export const App: React.FC = () => {
       <PasswordPromptModal
         isOpen={isPasswordModalOpen}
         errorMessage={passwordErrorMessage}
+        isChecking={isCheckingPassword}
         onSubmit={handlePasswordSubmit}
+        onCancel={handleLeaveLobby}
       />
 
       {/* Toast Notification (góra ekranu, zwięzły czas wyświetlania) */}

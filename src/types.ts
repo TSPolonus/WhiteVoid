@@ -187,5 +187,6 @@ export type NetworkMessage =
   | { type: 'laser_stroke'; points: LaserPoint[] }
   | { type: 'cursor_move'; cursor: RemoteCursor }
   | { type: 'force_refresh_images' }
-  | { type: 'force_refresh_all'; elements: CanvasElement[]; settings: BoardSettings }
+  | { type: 'force_refresh_all'; elements: CanvasElement[]; settings: BoardSettings; isRequested?: boolean }
+  | { type: 'request_sync'; requesterId: string }
   | { type: 'board_settings_update'; settings: Partial<BoardSettings> };

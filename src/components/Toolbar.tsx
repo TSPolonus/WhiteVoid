@@ -93,6 +93,7 @@ interface ToolbarProps {
   isInLobby: boolean;
   isHost?: boolean;
   onHostForceRefresh?: () => void;
+  onGuestRequestSync?: () => void;
   onRecenterBoard?: () => void;
 }
 
@@ -430,6 +431,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   isInLobby,
   isHost,
   onHostForceRefresh,
+  onGuestRequestSync,
   onRecenterBoard,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -716,6 +718,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             >
               <RefreshCw size={14} />
               <span className="hidden-mobile">Odśwież wszystko</span>
+            </button>
+          )}
+
+          {/* Opcja dla uczestnika w lobby: Synchronizacja jeśli czegoś nie widać */}
+          {isInLobby && !isHost && onGuestRequestSync && (
+            <button
+              className="glass-btn"
+              onClick={onGuestRequestSync}
+              title="Synchronizuj tablicę (kliknij, jeśli czegoś nie widać)"
+              style={{
+                padding: '6px 10px',
+                gap: 5,
+                background: 'rgba(56, 189, 248, 0.16)',
+                color: '#38bdf8',
+                border: '1px solid rgba(56, 189, 248, 0.35)',
+                fontWeight: 600,
+                fontSize: 12,
+              }}
+            >
+              <RefreshCw size={14} />
+              <span className="hidden-mobile">Synchronizuj</span>
             </button>
           )}
 

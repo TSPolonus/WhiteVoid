@@ -8,6 +8,7 @@ import {
   Smartphone,
   Grid,
   Palette,
+  Lock,
 } from 'lucide-react';
 import type { BoardSettings, CanvasElement } from '../types';
 
@@ -21,6 +22,8 @@ interface SettingsModalProps {
   onExportJSON: () => void;
   onImportJSON: (importedElements: CanvasElement[]) => void;
   isTouchDevice: boolean;
+  isInLobby?: boolean;
+  isHost?: boolean;
 }
 
 const BG_PRESETS = [
@@ -40,8 +43,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onExportJSON,
   onImportJSON,
   isTouchDevice,
+  isInLobby = false,
+  isHost = false,
 }) => {
   const jsonInputRef = useRef<HTMLInputElement>(null);
+  const canEditLobbyAppearance = !isInLobby || Boolean(isHost);
 
   if (!isOpen) return null;
 
@@ -56,7 +62,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClose();
           } else if (parsed.elements && Array.isArray(parsed.elements)) {
             onImportJSON(parsed.elements);
-            if (parsed.settings) onUpdateSettings(parsed.settings);
+            if (parsed.settings && canEditLobbyAppearance) onUpdateSettings(parsed.settings);
             onClose();
           }
         } catch (err) {
@@ -165,14 +171,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Tło tablicy */}
         <div style={{ marginBottom: 20 }}>
-          <label style={{ fontSize: 13, fontWeight: 600, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-            <Palette size={16} color="#38bdf8" /> Kolor tła tablicy
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <label style={{ fontSize: 13, fontWeight: 600, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Palette size={16} color="#38bdf8" /> Kolor tła tablicy
+            </label>
+            {!canEditLobbyAppearance && (
+              <span style={{ fontSize: 11, color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
+                <Lock size={12} /> Tylko host
+              </span>
+            )}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
             {BG_PRESETS.map((bg) => (
               <button
                 key={bg.value}
-                onClick={() => onUpdateSettings({ backgroundColor: bg.value })}
+                disabled={!canEditLobbyAppearance}
+                onClick={() => {
+                  if (canEditLobbyAppearance) onUpdateSettings({ backgroundColor: bg.value });
+                }}
                 style={{
                   padding: '8px 6px',
                   borderRadius: 10,
@@ -181,7 +197,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   color: bg.value === '#ffffff' || bg.value === '#f8fafc' ? '#0f172a' : '#ffffff',
                   fontSize: 12,
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  cursor: canEditLobbyAppearance ? 'pointer' : 'not-allowed',
+                  opacity: canEditLobbyAppearance ? 1 : 0.5,
                   textAlign: 'center',
                 }}
               >
@@ -193,9 +210,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Styl siatki */}
         <div style={{ marginBottom: 22 }}>
-          <label style={{ fontSize: 13, fontWeight: 600, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-            <Grid size={16} color="#38bdf8" /> Siatka pomocnicza
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <label style={{ fontSize: 13, fontWeight: 600, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Grid size={16} color="#38bdf8" /> Siatka pomocnicza
+            </label>
+            {!canEditLobbyAppearance && (
+              <span style={{ fontSize: 11, color: '#fbbf24', display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
+                <Lock size={12} /> Tylko host
+              </span>
+            )}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
             {[
               { id: 'lines', label: 'Kratka (domyślna)' },
@@ -204,13 +228,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ].map((g) => (
               <button
                 key={g.id}
-                onClick={() => onUpdateSettings({ gridType: g.id as any })}
+                disabled={!canEditLobbyAppearance}
+                onClick={() => {
+                  if (canEditLobbyAppearance) onUpdateSettings({ gridType: g.id as any });
+                }}
                 className={`glass-btn ${boardSettings.gridType === g.id ? 'active' : ''}`}
                 style={{
                   padding: '8px',
                   borderRadius: 10,
                   fontSize: 13,
                   fontWeight: 500,
+                  cursor: canEditLobbyAppearance ? 'pointer' : 'not-allowed',
+                  opacity: canEditLobbyAppearance ? 1 : 0.5,
                 }}
               >
                 {g.label}
@@ -334,7 +363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
-            Wersja: v2.13.0
+            Wersja: v2.15.0
           </span>
           <span style={{ fontSize: 11, color: '#475569' }}>
             WhiteVoid

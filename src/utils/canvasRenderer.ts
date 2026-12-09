@@ -317,6 +317,7 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
   }
 
   // If shape has custom polygon vertices (triangle, square, rect, trapezoid, parallelogram, polygon, etc.)
+  // UWAGA: 'angle' (kąt z dwóch ramion) jest ścieżką OTWARTĄ — nigdy nie domykaj go w trójkąt!
   if (
     shape.points &&
     shape.points.length >= 3 &&
@@ -324,7 +325,8 @@ export function drawShape(ctx: CanvasRenderingContext2D, shape: ShapeElement) {
     shapeType !== 'arrow' &&
     shapeType !== 'double_arrow' &&
     shapeType !== 'circle' &&
-    shapeType !== 'ellipse'
+    shapeType !== 'ellipse' &&
+    shapeType !== 'angle'
   ) {
     ctx.beginPath();
     ctx.moveTo(shape.points[0].x, shape.points[0].y);
