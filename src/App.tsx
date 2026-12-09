@@ -1355,7 +1355,6 @@ export const App: React.FC = () => {
       ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
       // Grid
-      const isDark = boardSettings.backgroundColor !== '#ffffff' && boardSettings.backgroundColor !== '#f8fafc';
       drawGrid(
         ctx,
         window.innerWidth,
@@ -1363,7 +1362,7 @@ export const App: React.FC = () => {
         transform,
         boardSettings.gridType,
         boardSettings.gridSize,
-        isDark
+        boardSettings.backgroundColor
       );
 
       ctx.save();

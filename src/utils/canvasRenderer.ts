@@ -46,6 +46,66 @@ export function worldToScreen(
   };
 }
 
+function parseHexOrRgbColor(color: string): { r: number; g: number; b: number } {
+  const trimmed = (color || '').trim();
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16) || 0,
+        g: parseInt(hex[1] + hex[1], 16) || 0,
+        b: parseInt(hex[2] + hex[2], 16) || 0,
+      };
+    }
+    if (hex.length >= 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16) || 0,
+        g: parseInt(hex.slice(2, 4), 16) || 0,
+        b: parseInt(hex.slice(4, 6), 16) || 0,
+      };
+    }
+  }
+  const rgbMatch = trimmed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return {
+      r: Math.min(255, Math.max(0, Number(rgbMatch[1]))),
+      g: Math.min(255, Math.max(0, Number(rgbMatch[2]))),
+      b: Math.min(255, Math.max(0, Number(rgbMatch[3]))),
+    };
+  }
+  return { r: 255, g: 255, b: 255 };
+}
+
+function getAdaptiveGridColor(backgroundColor: string, gridType: 'dots' | 'lines'): string {
+  const { r, g, b } = parseHexOrRgbColor(backgroundColor);
+  const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+  const toLinear = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+
+  if (brightness < 0.06) {
+    return gridType === 'dots' ? 'rgba(255, 255, 255, 0.38)' : 'rgba(255, 255, 255, 0.22)';
+  }
+  if (brightness < 0.35) {
+    return gridType === 'dots' ? 'rgba(226, 232, 240, 0.34)' : 'rgba(226, 232, 240, 0.18)';
+  }
+  if (brightness < 0.62) {
+    const contrastWhite = 1.05 / (luminance + 0.05);
+    const contrastDark = (luminance + 0.05) / 0.065;
+    if (contrastWhite >= contrastDark) {
+      return gridType === 'dots' ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.26)';
+    }
+    return gridType === 'dots' ? 'rgba(15, 23, 42, 0.38)' : 'rgba(15, 23, 42, 0.24)';
+  }
+  if (brightness < 0.85) {
+    return gridType === 'dots' ? 'rgba(15, 23, 42, 0.30)' : 'rgba(15, 23, 42, 0.17)';
+  }
+  return gridType === 'dots' ? 'rgba(15, 23, 42, 0.24)' : 'rgba(15, 23, 42, 0.12)';
+}
+
 export function drawGrid(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -53,7 +113,7 @@ export function drawGrid(
   transform: ViewportTransform,
   gridType: 'dots' | 'lines' | 'none',
   gridSize: number = 32,
-  isDark: boolean = false
+  backgroundColorOrIsDark: string | boolean = '#ffffff'
 ) {
   if (gridType === 'none') return;
 
@@ -68,20 +128,20 @@ export function drawGrid(
   const offsetX = ((transform.x % scaledGrid) + scaledGrid) % scaledGrid;
   const offsetY = ((transform.y % scaledGrid) + scaledGrid) % scaledGrid;
 
-  const color = isDark
-    ? gridType === 'dots'
-      ? 'rgba(255, 255, 255, 0.15)'
-      : 'rgba(255, 255, 255, 0.08)'
-    : gridType === 'dots'
-    ? 'rgba(0, 0, 0, 0.12)'
-    : 'rgba(0, 0, 0, 0.07)';
+  const bgColor =
+    typeof backgroundColorOrIsDark === 'boolean'
+      ? backgroundColorOrIsDark
+        ? '#0f172a'
+        : '#ffffff'
+      : backgroundColorOrIsDark;
+  const color = getAdaptiveGridColor(bgColor, gridType);
 
   ctx.fillStyle = color;
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
 
   if (gridType === 'dots') {
-    const dotRadius = Math.max(1, Math.min(2.5, 1.2 * transform.scale));
+    const dotRadius = Math.max(1.15, Math.min(2.6, 1.35 * transform.scale));
     for (let x = offsetX; x < width; x += scaledGrid) {
       for (let y = offsetY; y < height; y += scaledGrid) {
         ctx.beginPath();
@@ -92,12 +152,14 @@ export function drawGrid(
   } else if (gridType === 'lines') {
     ctx.beginPath();
     for (let x = offsetX; x < width; x += scaledGrid) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+      const px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, height);
     }
     for (let y = offsetY; y < height; y += scaledGrid) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      const py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(width, py);
     }
     ctx.stroke();
   }

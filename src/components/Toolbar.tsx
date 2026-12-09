@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import {
   Pen,
   Highlighter,
-  Eraser,
   Sparkles,
   Square,
   Circle,
@@ -30,7 +29,6 @@ import {
   Globe,
   Wand2,
   Check,
-  Paintbrush,
   Compass,
   Crosshair,
   RefreshCw,
@@ -219,6 +217,82 @@ const Cylinder3DIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
   </svg>
 );
 
+const RubberEraserIcon: React.FC<{ size?: number }> = ({ size = 19 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    {/* Niebieska górna część gumki */}
+    <path
+      d="M8.8 9.2L13.6 4.4L20.6 11.4L15.8 16.2L8.8 9.2Z"
+      fill="#38bdf8"
+      fillOpacity="0.88"
+    />
+    {/* Różowa dolna część ścierająca */}
+    <path
+      d="M8.8 9.2L15.8 16.2L12.0 20.0H8.8L3.4 14.6L8.8 9.2Z"
+      fill="#fb7185"
+      fillOpacity="0.95"
+    />
+    {/* Wyraźny kontur gumki */}
+    <path
+      d="M13.6 4.4L20.6 11.4L12.0 20.0H8.8L3.4 14.6L13.6 4.4Z"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    {/* Linia podziału między częścią różową i niebieską */}
+    <line
+      x1="8.8"
+      y1="9.2"
+      x2="15.8"
+      y2="16.2"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    />
+    {/* Delikatny połysk na różowej gumie */}
+    <line
+      x1="6.3"
+      y1="14.5"
+      x2="9.3"
+      y2="11.5"
+      stroke="rgba(255, 255, 255, 0.72)"
+      strokeWidth="1.25"
+      strokeLinecap="round"
+    />
+    {/* Linia powierzchni ścierania */}
+    <line
+      x1="8.8"
+      y1="20.0"
+      x2="21.0"
+      y2="20.0"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+const ToolbarGripIcon: React.FC<{ horizontal?: boolean; size?: number }> = ({ horizontal = false, size = 14 }) =>
+  horizontal ? (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="4" cy="5.5" r="1.35" />
+      <circle cx="8" cy="5.5" r="1.35" />
+      <circle cx="12" cy="5.5" r="1.35" />
+      <circle cx="4" cy="10.5" r="1.35" />
+      <circle cx="8" cy="10.5" r="1.35" />
+      <circle cx="12" cy="10.5" r="1.35" />
+    </svg>
+  ) : (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="5.5" cy="4" r="1.35" />
+      <circle cx="5.5" cy="8" r="1.35" />
+      <circle cx="5.5" cy="12" r="1.35" />
+      <circle cx="10.5" cy="4" r="1.35" />
+      <circle cx="10.5" cy="8" r="1.35" />
+      <circle cx="10.5" cy="12" r="1.35" />
+    </svg>
+  );
+
 const getPolygonName = (sides: number): string => {
   switch (sides) {
     case 3:
@@ -396,6 +470,107 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showSubMenu, setShowSubMenu] = useState<Tool | null>('pen');
+  const [toolbarDock, setToolbarDock] = useState<'bottom' | 'left'>(() => {
+    try {
+      return localStorage.getItem('whitevoid_toolbar_dock') === 'left' ? 'left' : 'bottom';
+    } catch {
+      return 'bottom';
+    }
+  });
+  const [dockDrag, setDockDrag] = useState<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    dx: number;
+    dy: number;
+    isDragging: boolean;
+    hoverTarget: 'bottom' | 'left';
+  } | null>(null);
+
+  const persistToolbarDock = (nextDock: 'bottom' | 'left') => {
+    setToolbarDock(nextDock);
+    try {
+      localStorage.setItem('whitevoid_toolbar_dock', nextDock);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleDockPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture not supported
+    }
+    setDockDrag({
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      dx: 0,
+      dy: 0,
+      isDragging: false,
+      hoverTarget: toolbarDock,
+    });
+  };
+
+  const handleDockPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dockDrag || dockDrag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - dockDrag.startX;
+    const dy = e.clientY - dockDrag.startY;
+    const isDragging = dockDrag.isDragging || Math.hypot(dx, dy) >= 6;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let hoverTarget: 'bottom' | 'left' = toolbarDock;
+    if (toolbarDock === 'bottom') {
+      hoverTarget =
+        (e.clientX < Math.max(135, w * 0.32) && e.clientY < h - 70) ||
+        (dx < -90 && e.clientX < w * 0.42)
+          ? 'left'
+          : 'bottom';
+    } else {
+      hoverTarget =
+        e.clientX > Math.max(150, w * 0.28) || e.clientY > h * 0.78
+          ? 'bottom'
+          : 'left';
+    }
+    setDockDrag({
+      pointerId: dockDrag.pointerId,
+      startX: dockDrag.startX,
+      startY: dockDrag.startY,
+      dx,
+      dy,
+      isDragging,
+      hoverTarget,
+    });
+  };
+
+  const handleDockPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dockDrag || dockDrag.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (dockDrag.isDragging) {
+      persistToolbarDock(dockDrag.hoverTarget);
+    }
+    setDockDrag(null);
+  };
+
+  const handleDockDoubleClick = () => {
+    persistToolbarDock(toolbarDock === 'left' ? 'bottom' : 'left');
+  };
+
+  const isLeftDock = toolbarDock === 'left';
+  const hasOpenPopover =
+    (showSubMenu === 'pen' && currentTool === 'pen') ||
+    (showSubMenu === 'highlighter' && currentTool === 'highlighter') ||
+    (showSubMenu === 'eraser' && currentTool === 'eraser') ||
+    (showSubMenu === 'laser' && currentTool === 'laser') ||
+    (showSubMenu === 'shape' && currentTool === 'shape') ||
+    (showSubMenu === 'text' && currentTool === 'text');
 
   const handleToolClick = (tool: Tool) => {
     if (currentTool === tool) {
@@ -918,21 +1093,87 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
       )}
 
-      {/* Main Bottom Floating Dock */}
+      {/* Drop-Zone Preview While Dragging Toolbar */}
+      {dockDrag?.isDragging && (
+        <div
+          style={{
+            position: 'absolute',
+            pointerEvents: 'none',
+            zIndex: 34,
+            borderRadius: 20,
+            border: '2px dashed #38bdf8',
+            background: 'rgba(56, 189, 248, 0.14)',
+            boxShadow: '0 0 24px rgba(56, 189, 248, 0.28)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#7dd3fc',
+            fontSize: 11,
+            fontWeight: 700,
+            letterSpacing: '0.02em',
+            transition: 'all 0.12s ease',
+            ...(dockDrag.hoverTarget === 'left'
+              ? {
+                  left: 'max(8px, env(safe-area-inset-left))',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: 54,
+                  height: 'min(420px, 60dvh)',
+                  writingMode: 'vertical-rl' as const,
+                }
+              : {
+                  bottom: 'max(12px, env(safe-area-inset-bottom))',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  width: 'min(440px, 76vw)',
+                  height: 50,
+                }),
+          }}
+        >
+          {dockDrag.hoverTarget === 'left' ? 'Lewa strona' : 'Dół ekranu'}
+        </div>
+      )}
+
+      {/* Main Floating Dock (Bottom or Left) */}
       <div
         style={{
           position: 'absolute',
-          bottom: 'max(12px, env(safe-area-inset-bottom))',
-          left: '50%',
-          transform: 'translateX(-50%)',
+          ...(isLeftDock
+            ? {
+                left: 'max(8px, env(safe-area-inset-left))',
+                top: '50%',
+                transform: dockDrag?.isDragging
+                  ? `translate(${dockDrag.dx}px, calc(-50% + ${dockDrag.dy}px))`
+                  : 'translateY(-50%)',
+                flexDirection: 'row' as const,
+                maxWidth: 'calc(100vw - 16px)',
+                maxHeight: 'calc(100dvh - 136px)',
+              }
+            : {
+                bottom: 'max(12px, env(safe-area-inset-bottom))',
+                left: '50%',
+                transform: dockDrag?.isDragging
+                  ? `translate(calc(-50% + ${dockDrag.dx}px), ${dockDrag.dy}px)`
+                  : 'translateX(-50%)',
+                flexDirection: 'column' as const,
+                maxWidth: '96vw',
+              }),
           display: 'flex',
-          flexDirection: 'column',
           alignItems: 'center',
           gap: 8,
           zIndex: 35,
-          maxWidth: '96vw',
+          transition: dockDrag?.isDragging ? 'none' : 'opacity 0.15s ease',
         }}
       >
+        {hasOpenPopover && (
+          <div
+            style={{
+              order: isLeftDock ? 1 : 0,
+              maxWidth: isLeftDock ? 'min(420px, calc(100vw - 82px))' : '100%',
+              maxHeight: isLeftDock ? 'calc(100dvh - 136px)' : undefined,
+              overflowY: isLeftDock ? 'auto' : undefined,
+            }}
+          >
         {/* 1. PEN SETTINGS POPOVER */}
         {showSubMenu === 'pen' && currentTool === 'pen' && (
           <div
@@ -1107,7 +1348,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               onClick={() => onUpdateToolSetting('eraser', { mode: 'brush' })}
               style={{ padding: '5px 9px', fontSize: 11, gap: 5 }}
             >
-              <Paintbrush size={13} />
+              <RubberEraserIcon size={15} />
               <span>Pędzel wycierający</span>
               {toolSettings.eraser.mode === 'brush' && <Check size={12} />}
             </button>
@@ -1116,7 +1357,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               onClick={() => onUpdateToolSetting('eraser', { mode: 'stroke' })}
               style={{ padding: '5px 9px', fontSize: 11, gap: 5 }}
             >
-              <Eraser size={13} />
+              <Trash2 size={13} />
               <span>Całe linie</span>
               {toolSettings.eraser.mode === 'stroke' && <Check size={12} />}
             </button>
@@ -1496,26 +1737,69 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             </div>
           </div>
         )}
+          </div>
+        )}
 
         {/* Primary Floating Toolbar */}
         <div
           className="glass-panel"
           style={{
+            order: isLeftDock ? 0 : 1,
             display: 'flex',
+            flexDirection: isLeftDock ? 'column' : 'row',
             alignItems: 'center',
             gap: 4,
-            padding: '5px 7px',
+            padding: isLeftDock ? '7px 5px' : '5px 7px',
             borderRadius: 20,
-            overflowX: 'auto',
-            maxWidth: '100%',
+            overflowX: isLeftDock ? 'hidden' : 'auto',
+            overflowY: isLeftDock ? 'auto' : 'hidden',
+            maxWidth: isLeftDock ? undefined : '100%',
+            maxHeight: isLeftDock ? 'calc(100dvh - 136px)' : undefined,
+            flexShrink: 0,
             WebkitOverflowScrolling: 'touch',
           }}
         >
+          {/* Uchwyt do przeciągania paska narzędzi (dół <-> lewa strona) */}
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label="Przeciągnij pasek narzędzi"
+            title={
+              isLeftDock
+                ? 'Przeciągnij pasek na dół ekranu (lub kliknij dwukrotnie)'
+                : 'Przeciągnij pasek na lewą stronę (lub kliknij dwukrotnie)'
+            }
+            onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
+            onPointerUp={handleDockPointerUpOrCancel}
+            onPointerCancel={handleDockPointerUpOrCancel}
+            onDoubleClick={handleDockDoubleClick}
+            style={{
+              width: isLeftDock ? 36 : 22,
+              height: isLeftDock ? 22 : 36,
+              borderRadius: 10,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: dockDrag?.isDragging ? '#38bdf8' : '#94a3b8',
+              background: dockDrag?.isDragging
+                ? 'rgba(56, 189, 248, 0.16)'
+                : 'rgba(255, 255, 255, 0.04)',
+              cursor: dockDrag?.isDragging ? 'grabbing' : 'grab',
+              touchAction: 'none',
+              userSelect: 'none',
+              flexShrink: 0,
+              transition: 'background 0.15s ease, color 0.15s ease',
+            }}
+          >
+            <ToolbarGripIcon horizontal={isLeftDock} />
+          </div>
+
           <button
             className={`glass-btn ${currentTool === 'select' ? 'active' : ''}`}
             onClick={() => handleToolClick('select')}
             title="Zaznaczanie, skalowanie i obracanie"
-            style={{ width: 38, height: 38 }}
+            style={{ width: 38, height: 38, flexShrink: 0 }}
           >
             <MousePointer size={18} />
           </button>
@@ -1524,18 +1808,24 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className={`glass-btn ${currentTool === 'hand' ? 'active' : ''}`}
             onClick={() => handleToolClick('hand')}
             title="Rączka (przesuwanie tablicy)"
-            style={{ width: 38, height: 38 }}
+            style={{ width: 38, height: 38, flexShrink: 0 }}
           >
             <Hand size={18} />
           </button>
 
-          <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
+          <div
+            style={
+              isLeftDock
+                ? { width: 22, height: 1, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+                : { width: 1, height: 22, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+            }
+          />
 
           <button
             className={`glass-btn ${currentTool === 'pen' ? 'active' : ''}`}
             onClick={() => handleToolClick('pen')}
             title="Długopis"
-            style={{ width: 38, height: 38, position: 'relative' }}
+            style={{ width: 38, height: 38, position: 'relative', flexShrink: 0 }}
           >
             <Pen size={18} />
             <div
@@ -1556,7 +1846,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className={`glass-btn ${currentTool === 'highlighter' ? 'active' : ''}`}
             onClick={() => handleToolClick('highlighter')}
             title="Zakreślacz (okrągły)"
-            style={{ width: 38, height: 38, position: 'relative' }}
+            style={{ width: 38, height: 38, position: 'relative', flexShrink: 0 }}
           >
             <Highlighter size={18} />
             <div
@@ -1577,9 +1867,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className={`glass-btn ${currentTool === 'eraser' ? 'active' : ''}`}
             onClick={() => handleToolClick('eraser')}
             title="Gumka"
-            style={{ width: 38, height: 38, position: 'relative' }}
+            style={{ width: 38, height: 38, position: 'relative', flexShrink: 0 }}
           >
-            {toolSettings.eraser.mode === 'brush' ? <Paintbrush size={18} /> : <Eraser size={18} />}
+            <RubberEraserIcon size={19} />
             <span
               style={{
                 position: 'absolute',
@@ -1602,6 +1892,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               width: 38,
               height: 38,
               color: toolSettings.laser.color,
+              flexShrink: 0,
             }}
           >
             <Sparkles size={18} />
@@ -1611,7 +1902,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className={`glass-btn ${currentTool === 'shape' ? 'active' : ''}`}
             onClick={() => handleToolClick('shape')}
             title="Kształty i symbole matematyczne"
-            style={{ width: 38, height: 38 }}
+            style={{ width: 38, height: 38, flexShrink: 0 }}
           >
             {renderShapeIcon(currentShape, 18)}
           </button>
@@ -1620,7 +1911,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             className={`glass-btn ${currentTool === 'text' ? 'active' : ''}`}
             onClick={() => handleToolClick('text')}
             title="Tekst (pisanie na klawiaturze)"
-            style={{ width: 38, height: 38, position: 'relative' }}
+            style={{ width: 38, height: 38, position: 'relative', flexShrink: 0 }}
           >
             <Type size={18} />
             <div
@@ -1637,7 +1928,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             />
           </button>
 
-          <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
+          <div
+            style={
+              isLeftDock
+                ? { width: 22, height: 1, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+                : { width: 1, height: 22, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+            }
+          />
 
           <button
             className={`glass-btn ${autoShapeEnabled ? 'active' : ''}`}
@@ -1651,6 +1948,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               width: 38,
               height: 38,
               color: autoShapeEnabled ? '#38bdf8' : '#94a3b8',
+              flexShrink: 0,
             }}
           >
             <Wand2 size={18} />
@@ -1665,6 +1963,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                 width: 38,
                 height: 38,
                 color: isCalculatorOpen ? '#38bdf8' : undefined,
+                flexShrink: 0,
               }}
             >
               <Calculator size={18} />
@@ -1683,6 +1982,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
             <ImageIcon size={18} />
@@ -1706,14 +2006,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             onChange={handleFileChange}
           />
 
-          <div style={{ width: 1, height: 22, background: 'rgba(255,255,255,0.15)' }} />
+          <div
+            style={
+              isLeftDock
+                ? { width: 22, height: 1, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+                : { width: 1, height: 22, background: 'rgba(255,255,255,0.15)', flexShrink: 0 }
+            }
+          />
 
           <button
             className="glass-btn"
             onClick={onUndo}
             disabled={!canUndo}
             title="Cofnij"
-            style={{ width: 36, height: 36, opacity: canUndo ? 1 : 0.35 }}
+            style={{ width: 36, height: 36, opacity: canUndo ? 1 : 0.35, flexShrink: 0 }}
           >
             <Undo2 size={17} />
           </button>
@@ -1723,7 +2029,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             onClick={onRedo}
             disabled={!canRedo}
             title="Ponów"
-            style={{ width: 36, height: 36, opacity: canRedo ? 1 : 0.35 }}
+            style={{ width: 36, height: 36, opacity: canRedo ? 1 : 0.35, flexShrink: 0 }}
           >
             <Redo2 size={17} />
           </button>

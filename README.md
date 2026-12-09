@@ -17,7 +17,8 @@ Gdy chcesz pracować z innymi osobami, jednym kliknięciem tworzysz pokój wspó
 ### 1. Nieskończone płótno i nawigacja
 - Płynne przesuwanie przestrzeni roboczej (*pan*) oraz przybliżanie/oddalanie (*zoom*).
 - Szybki powrót do środka tablicy lub reset powiększenia do `100%`.
-- Dostosowywane tło tablicy (jasne i ciemne motywy) oraz siatka pomocnicza (kratka, kropki lub brak siatki).
+- Dostosowywane tło tablicy (jasne i ciemne motywy) oraz automatycznie kontrastująca siatka pomocnicza (kratka, kropki lub brak siatki) dopasowana do wybranego koloru tła.
+- Możliwość przeciągania paska narzędzi na dół lub lewą stronę ekranu zarówno na komputerze, jak i na urządzeniach dotykowych.
 - Na urządzeniach dotykowych (tablety i telefony): obsługa gestów dwoma palcami (szczypanie do zoomu, przesuwanie, szybkie cofnięcie stuknięciem dwoma palcami) oraz tryb **ochrony przed dłonią (Palm Rejection)** dla rysika.
 
 ### 2. Narzędzia do rysowania i prezentacji
