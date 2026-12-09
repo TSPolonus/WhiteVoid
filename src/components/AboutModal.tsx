@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { Info, ExternalLink, X } from 'lucide-react';
+import { ExternalLink, X } from 'lucide-react';
+import { WhiteVoidLogo } from './WhiteVoidLogo';
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -62,20 +63,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose }) => {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 8,
-                background: 'rgba(56, 189, 248, 0.2)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#38bdf8',
-              }}
-            >
-              <Info size={20} />
-            </div>
+            <WhiteVoidLogo size={34} />
             <h2
               style={{
                 margin: 0,

@@ -45,6 +45,7 @@ import {
   Ungroup,
 } from 'lucide-react';
 import type { Tool, ShapeType, BoardSettings, ToolSettings, CanvasElement } from '../types';
+import { WhiteVoidLogo } from './WhiteVoidLogo';
 
 interface ToolbarProps {
   currentTool: Tool;
@@ -217,58 +218,21 @@ const Cylinder3DIcon: React.FC<{ size?: number }> = ({ size = 17 }) => (
   </svg>
 );
 
-const RubberEraserIcon: React.FC<{ size?: number }> = ({ size = 19 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    {/* Niebieska górna część gumki */}
-    <path
-      d="M8.8 9.2L13.6 4.4L20.6 11.4L15.8 16.2L8.8 9.2Z"
-      fill="#38bdf8"
-      fillOpacity="0.88"
-    />
-    {/* Różowa dolna część ścierająca */}
-    <path
-      d="M8.8 9.2L15.8 16.2L12.0 20.0H8.8L3.4 14.6L8.8 9.2Z"
-      fill="#fb7185"
-      fillOpacity="0.95"
-    />
-    {/* Wyraźny kontur gumki */}
-    <path
-      d="M13.6 4.4L20.6 11.4L12.0 20.0H8.8L3.4 14.6L13.6 4.4Z"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    {/* Linia podziału między częścią różową i niebieską */}
-    <line
-      x1="8.8"
-      y1="9.2"
-      x2="15.8"
-      y2="16.2"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-    />
-    {/* Delikatny połysk na różowej gumie */}
-    <line
-      x1="6.3"
-      y1="14.5"
-      x2="9.3"
-      y2="11.5"
-      stroke="rgba(255, 255, 255, 0.72)"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-    />
-    {/* Linia powierzchni ścierania */}
-    <line
-      x1="8.8"
-      y1="20.0"
-      x2="21.0"
-      y2="20.0"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-    />
+const RubberEraserIcon: React.FC<{ size?: number }> = ({ size = 18 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.9"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <path d="M12.5 3.7a2 2 0 0 1 2.8 0l5.2 5.2a2 2 0 0 1 0 2.8L12.2 20H7.6l-4.3-4.3a2 2 0 0 1 0-2.8Z" />
+    <path d="M8.1 8.1l8 8" />
+    <path d="M12.2 20H21" />
   </svg>
 );
 
@@ -621,22 +585,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             flexShrink: 0,
           }}
         >
-          <div
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              background: 'linear-gradient(135deg, #38bdf8, #818cf8)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: 'bold',
-              color: '#0f172a',
-              fontSize: 15,
-            }}
-          >
-            ∞
-          </div>
+          <WhiteVoidLogo size={30} />
           <div>
             {isInLobby ? (
               <>
@@ -1348,7 +1297,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               onClick={() => onUpdateToolSetting('eraser', { mode: 'brush' })}
               style={{ padding: '5px 9px', fontSize: 11, gap: 5 }}
             >
-              <RubberEraserIcon size={15} />
+              <RubberEraserIcon size={14} />
               <span>Pędzel wycierający</span>
               {toolSettings.eraser.mode === 'brush' && <Check size={12} />}
             </button>
@@ -1869,7 +1818,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             title="Gumka"
             style={{ width: 38, height: 38, position: 'relative', flexShrink: 0 }}
           >
-            <RubberEraserIcon size={19} />
+            <RubberEraserIcon size={18} />
             <span
               style={{
                 position: 'absolute',
